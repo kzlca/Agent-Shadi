@@ -8,7 +8,7 @@ from app.core.normalization import normalize_persian, segment_messages, parse_js
 from app.core.jalali import validate_jalali, jalali_ordinal, format_jalali
 from app.core.extraction import (
     validate_schema, build_messages, apply_transform_rules,
-    _safe_formula, extract_one, _stream_chat_completion, coerce_and_validate,
+    _safe_formula, extract_one, _stream_chat_completion, _strip_private_reasoning, coerce_and_validate,
 )
 from app.presets.real_estate_fa import apply_real_estate_guardrails
 
@@ -102,7 +102,8 @@ class NormalizationTests(unittest.TestCase):
                 client, "http://local.test/v1/chat/completions", {}, {"model": "test"},
                 lambda update: updates.append(update),
             )
-        self.assertEqual(json.loads(content), {"title": "car"})
+        public_content = _strip_private_reasoning(content)
+        self.assertEqual(json.loads(public_content), {"title": "car"})
         self.assertEqual(data["usage"], {})
         self.assertTrue(updates)
         serialized_updates = json.dumps(updates, ensure_ascii=False)
