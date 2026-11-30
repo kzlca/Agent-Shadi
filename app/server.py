@@ -2811,7 +2811,7 @@ def _live_progress_update(wid:str,mid:str,phase:str,message:str,percent:int,stat
             else:
                 item["updated_at"]=now()
                 events.append(item)
-                events=events[-120:]
+                events=events[-300:]
         if preview is not None:
             output_preview=str(preview)[:12000]
         LIVE_EXTRACTION_STATE[key]={
