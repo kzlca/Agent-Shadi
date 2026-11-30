@@ -1172,7 +1172,7 @@ function renderLiveProgress(progress){
   const labels=[['checking_model','Check model'],['preparing','Prepare source'],['preprocessing','Preprocess'],['building_prompt','Build prompt'],['streaming','Generate response'],['validating','Validate fields'],['rules','Apply conditions'],['saving','Save result']];
   const order=labels.findIndex(x=>x[0]===progress.phase);
   const heading=progress.status==='completed'?'Extraction complete':progress.status==='failed'?(progress.phase==='recovery'?'Previous attempt interrupted':'Extraction failed'):'Agent Shadi is working through this message';
-  const events=(progress.events||[]).slice(-80);
+  const events=(progress.events||[]).slice(-250);
   const iconFor=status=>status==='passed'||status==='done'?'✓':status==='skipped'?'–':status==='warning'?'!':status==='active'?'◌':'·';
   const eventHtml=events.map(item=>'<div class="live-trace-event '+esc(item.status||'')+'"><span>'+iconFor(item.status)+'</span><div><b>'+esc(item.title||'Condition')+'</b><small>'+esc(item.message||'')+'</small></div></div>').join('');
   const inputPreview=String(progress.input_preview||'');
@@ -1186,6 +1186,7 @@ function renderLiveProgress(progress){
     '<section class="live-trace-output"><div class="live-trace-section-head"><b>Visible model response</b><span>'+(outputPreview?outputPreview.length.toLocaleString()+' chars':'Waiting for structured output')+'</span></div><pre>'+esc(outputPreview||'The model has not started returning its structured response yet. Private reasoning, when provided by a model, is intentionally not displayed.')+'</pre></section>'+
     '<section class="live-trace-conditions"><div class="live-trace-section-head"><b>Condition-by-condition trace</b><span>'+events.length+' checks</span></div><div class="live-trace-event-list">'+(eventHtml||'<div class="live-trace-empty">Preprocessing and condition checks will appear here as they run.</div>')+'</div></section>'+
   '</div>';
+  const traceList=host.querySelector('.live-trace-event-list');if(traceList)traceList.scrollTop=traceList.scrollHeight;
 }
 function stopLiveProgressPolling(){const r=state.review;if(r.liveProgressTimer){clearInterval(r.liveProgressTimer);r.liveProgressTimer=null;}r.liveProgressMessageId=null;}
 function startLiveProgressPolling(messageId){
