@@ -287,6 +287,39 @@ class WorkflowApiTests(unittest.TestCase):
             from app.server import _reset_model_status_cache
             _reset_model_status_cache()
 
+    def test_live_progress_streams_visible_output_and_condition_events(self):
+        wid=self.client.post("/api/workflows",json={"name":"Live trace events","template":"custom"}).json()["id"]
+        self.client.post(f"/api/workflows/{wid}/messages/paste",json={"text":"Product: Widget A","source":"Trace test"})
+        item=self.client.get(f"/api/workflows/{wid}/review/live/queue").json()["items"][0]
+        settings=get_model_settings(); before=dict(settings)
+        settings.update({"enabled":True,"allow_rules_only":False,"model":"test-model","base_url":"http://127.0.0.1:1234/v1","connection_verified":True})
+        set_model_settings(settings)
+        fake_result={"data":{"name":"Widget A"},"provenance":{"name":"LLM"},"warnings":[],"errors":[],"confidence":1.0,"engine":"llm","metadata":{"model":"test-model"}}
+
+        def fake_extract(raw,posted_at,config,model_settings,progress_callback=None):
+            progress_callback({"phase":"preprocessing","message":"Normalized source","percent":25,
+                               "event":{"kind":"condition","title":"Normalize text","message":"Digits normalized","status":"done"}})
+            progress_callback({"phase":"streaming","message":"Receiving generated response","percent":55,
+                               "event":{"kind":"preview","title":"Visible model output","message":"Visible structured response","status":"active","preview":'{"name":"Widget A"}'}})
+            progress_callback({"phase":"validating","message":"Field validation complete","percent":95,
+                               "event":{"kind":"condition","title":"Validate · Name","message":"Value satisfies string type","status":"passed"}})
+            return fake_result
+
+        try:
+            with patch("app.server._model_runtime_result",return_value={"ok":True,"status":"online","model":"test-model"}), patch("app.server.extract_one",side_effect=fake_extract):
+                response=self.client.post(f"/api/workflows/{wid}/review/live/{item['id']}/extract")
+            self.assertEqual(response.status_code,200,response.text)
+            progress=self.client.get(f"/api/workflows/{wid}/review/live/{item['id']}/progress").json()
+            titles=[event["title"] for event in progress["events"]]
+            self.assertIn("Normalize text",titles)
+            self.assertIn("Validate · Name",titles)
+            self.assertEqual(progress["output_preview"],'{"name":"Widget A"}')
+            self.assertEqual(progress["status"],"completed")
+        finally:
+            set_model_settings(before)
+            from app.server import _reset_model_status_cache
+            _reset_model_status_cache()
+
     def test_live_review_requires_online_llm_without_claiming_message(self):
         from unittest.mock import patch
         created = self.client.post("/api/workflows", json={"name":"Live AI offline guard","template":"custom"})
