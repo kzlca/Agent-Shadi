@@ -102,7 +102,7 @@ def _stream_chat_completion(client: Any, endpoint: str, headers: dict[str, str],
     streamed = dict(payload)
     streamed["stream"] = True
     content_parts: list[str] = []
-    usage: dict[str, Any] = []
+    usage: dict[str, Any] = {}
 
     with client.stream("POST", endpoint, headers=headers, json=streamed) as response:
         if response.status_code in {400, 404, 405, 422}:
@@ -198,7 +198,6 @@ def call_llm(raw: str, fields: list[dict[str,Any]], prompt: str, examples: list[
             event={"kind":"condition","title":"Use original source","message":"The raw message is sent without preprocessing.","status":"skipped"},
         )
     messages=build_messages(raw,fields,prompt,examples,prepared)
-    task_preview = prepared[:4000]
     _emit_progress(
         progress_callback, "building_prompt",
         f"Prepared the request with {len(fields)} schema field(s), {min(len(examples),20)} example(s), and {len(messages)} message part(s).",
@@ -360,7 +359,8 @@ def coerce_and_validate(data: dict[str,Any], fields: list[dict[str,Any]],
             except Exception:
                 pass
     return out,errors
-def extract_one(raw: str, posted_at: str | None, config: dict[str,Any], model_settings: dict[str,Any], progress_callback: Any | None = None) -> dict[str,Any]:
+def extract_one(raw: str, posted_at: str | None, config: dict[str,Any], model_settings: dict[str,Any],
+               progress_callback: Any | None = None) -> dict[str,Any]:
     fields=config["fields"]
     metadata={"model":None,"elapsed_seconds":0,"usage":{}}
     extraction_mode=str(config.get("extraction_mode") or "ai_plus_rules").strip().lower()
@@ -369,9 +369,39 @@ def extract_one(raw: str, posted_at: str | None, config: dict[str,Any], model_se
     use_llm=extraction_mode!="rules_only" and bool(model_settings.get("enabled",True))
     if extraction_mode=="ai_only" and not use_llm:
         raise ValueError("AI-only extraction is selected, but the LLM is disabled. Enable the model in Model & Settings.")
+
     if use_llm:
         llm_settings=dict(model_settings)
         if extraction_mode=="ai_only":
+            # AI-only sends the original message and bypasses deterministic processing.
+            llm_settings["input_mode"]="raw"
+        extracted,metadata=call_llm(
+            raw,fields,config.get("prompt", ""),config.get("examples",[]),
+            llm_settings,config.get("preprocessing",{}),progress_callback=progress_callback,
+        )
+        provenance={k:"LLM" for k,v in extracted.items() if v is not None}
+        mode="llm_only" if extraction_mode=="ai_only" else "llm_plus_rules"
+    else:
+        extracted={}; provenance={}; mode="rules_only"
+        # Low-friction fallback for generic, explicitly labelled messages.
+        # This does not pretend to understand arbitrary prose; it only recognises
+        # key/label pairs such as "Price: 42" or "Company: Example".
+        searchable=raw
+        for field in fields:
+            label=re.escape(str(field.get("label") or field["name"]))
+            key=re.escape(field["name"])
+            match=re.search(rf"(?:{label}|{key})\s*[:：=\-]\s*([^\n،;,|]+)",searchable,re.I)
+            if match:
+                value=match.group(1).strip()
+                extracted[field["name"]]=value
+                provenance[field["name"]]="Label-based local fallback"
+        if progress_callback is not None:
+            _emit_progress(progress_callback,"preprocessing","Rules-only mode uses the original source for explicit label matching.",28,
+                           event={"kind":"condition","title":"Rules-only source handling","message":"No LLM request or prompt preprocessing is performed.","status":"skipped"})
+
+    # AI-only is a strict path: no profile guardrails, user rules or deterministic
+    # post-processing may overwrite values returned by the model.
+    if extraction_mode=="ai_only":
         warnings=[]
         if progress_callback is not None:
             _emit_progress(progress_callback,"rules","Deterministic guardrails and user rules bypassed by AI-only mode.",82,
@@ -388,22 +418,23 @@ def extract_one(raw: str, posted_at: str | None, config: dict[str,Any], model_se
         provenance.update(guard_prov)
         extracted,rule_prov,rule_warnings=apply_transform_rules(
             extracted,config.get("rules",[]),fields,raw_text=raw,
-            progress_callback=lambda item:_emit_progress(progress_callback,"rules",item["message"],88,event=item)
+            progress_callback=lambda item:_emit_progress(progress_callback,"rules",item["message"],88,event=item),
         )
         provenance.update(rule_prov)
         warnings.extend(rule_warnings)
     else:
         extracted,rule_prov,warnings=apply_transform_rules(
             extracted,config.get("rules",[]),fields,raw_text=raw,
-            progress_callback=lambda item:_emit_progress(progress_callback,"rules",item["message"],88,event=item)
+            progress_callback=lambda item:_emit_progress(progress_callback,"rules",item["message"],88,event=item),
         )
         provenance.update(rule_prov)
+
     if progress_callback is not None:
         _emit_progress(progress_callback,"validating","Checking each field against its configured type and required status…",91,
                        event={"kind":"stage","title":"Validate schema fields","message":f"Validating {len(fields)} output field(s), one at a time.","status":"active"})
     casted,errors=coerce_and_validate(
         extracted,fields,
-        progress_callback=lambda item:_emit_progress(progress_callback,"validating",item["message"],95,event=item)
+        progress_callback=lambda item:_emit_progress(progress_callback,"validating",item["message"],95,event=item),
     )
     filled=sum(v not in (None,"") for v in casted.values())
     required=sum(bool(f.get("required")) for f in fields)
