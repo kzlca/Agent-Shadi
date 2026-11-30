@@ -84,7 +84,7 @@ class NormalizationTests(unittest.TestCase):
         chunks = [
             {"choices": [{"delta": {"content": "<think>private chain of thought</think>"}}]},
             {"choices": [{"delta": {"reasoning_content": "provider-private reasoning"}}]},
-            {"choices": [{"delta": {"content": "{\\"title\\":\\"car\\"}"}}]},
+            {"choices": [{"delta": {"content": "{\\"title\\":\\"car\\""}}]},
             {"choices": [{"delta": {"content": "}"}}]},
         ]
         body = "".join("data: " + json.dumps(chunk) + "\\n\\n" for chunk in chunks)
