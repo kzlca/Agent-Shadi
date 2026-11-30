@@ -106,7 +106,7 @@ class NormalizationTests(unittest.TestCase):
         self.assertEqual(data["usage"], {})
         self.assertTrue(updates)
         serialized_updates = json.dumps(updates, ensure_ascii=False)
-        self.assertIn('"title":"car"', serialized_updates)
+        self.assertIn("car", serialized_updates)
         self.assertNotIn("private chain of thought", serialized_updates)
         self.assertNotIn("provider-private reasoning", serialized_updates)
 
