@@ -53,7 +53,7 @@ class NormalizationTests(unittest.TestCase):
     def test_preprocessing_reports_each_enabled_and_skipped_condition(self):
         events = []
         prepared = preprocess_for_ai(
-            "قیمت ۱۲۳\\nتلفن 09123456789\\nhttps://example.test/a\\nREMOVE_ME",
+            "قیمت ۱۲۳\nتلفن 09123456789\nhttps://example.test/a\nREMOVE_ME",
             {
                 "normalize_digits": True,
                 "remove_urls": True,
