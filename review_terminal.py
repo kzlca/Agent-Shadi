@@ -223,7 +223,7 @@ class ReviewTerminal:
                 source = shorten(item.get("source") or "Unknown source", 15)
                 preview = " · ".join(str(v) for v in (item.get("data") or {}).values() if v not in (None, ""))
                 shade = RED if item.get("errors") else YELLOW if item.get("warnings") else GREEN
-                print(f"{color(f'{i:>2}', PURPLE)}  {conf}  {color(f"{status:<11}", shade)} {source:<15} {shorten(preview, max(20, min(cols - 54, 70)))}")
+                print(f"{color(f'{i:>2}', PURPLE)}  {conf}  {color(f'{status:<11}', shade)} {source:<15} {shorten(preview, max(20, min(cols - 54, 70)))}")
         if self.current_live_record:
             print(color(line, DIM))
             print(color("CURRENT LIVE AI RESULT — DECISION REQUIRED", YELLOW + BOLD))
