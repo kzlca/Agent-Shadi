@@ -231,7 +231,10 @@ def call_llm(raw: str, fields: list[dict[str,Any]], prompt: str, examples: list[
         progress_callback, "validating", "Model response received. Checking the returned fields…",
         76, event={"kind":"stage","title":"Model response received","message":"The visible response is ready for deterministic validation.","status":"done"},
     )
-    return result,{"model":model,"elapsed_seconds":round(time.time()-start,2),"usage":data.get("usage",{}),"raw_response":public_content[:4000]}def _safe_formula(expression: str, values: dict[str,Any]) -> Any:
+    return result,{"model":model,"elapsed_seconds":round(time.time()-start,2),"usage":data.get("usage",{}),"raw_response":public_content[:4000]}
+
+
+def _safe_formula(expression: str, values: dict[str,Any]) -> Any:
     """Evaluate arithmetic only. No attribute access, calls, imports or Python execution."""
     tree=ast.parse(expression,mode="eval")
     allowed=(ast.Expression,ast.BinOp,ast.UnaryOp,ast.Add,ast.Sub,ast.Mult,ast.Div,ast.FloorDiv,ast.Mod,ast.Pow,ast.USub,ast.UAdd,ast.Constant,ast.Name,ast.Load,ast.Call)
