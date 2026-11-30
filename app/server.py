@@ -969,7 +969,12 @@ def extract_live_review_message(wid:str,mid:str):
     logs_add(run_id,f"Live review: sending one selected message ({mid}) to {runtime.get('model') or settings.get('model')}.")
     try:
         _live_progress_update(wid,mid,"waiting_for_model","Message sent to the configured model. Waiting for its response…",35)
-        result=extract_one(raw_text,posted_at,workflow["config"],settings)
+        def report_extraction(update):
+            _live_progress_update(
+                wid,mid,str(update.get("phase") or "processing"),str(update.get("message") or "Working…"),
+                int(update.get("percent",35) or 35),event=update.get("event"),preview=update.get("preview"),
+            )
+        result=extract_one(raw_text,posted_at,workflow["config"],settings,progress_callback=report_extraction)
         _live_progress_update(wid,mid,"validating","Model response received. Validating fields and applying workflow rules…",78)
         rid=uuid.uuid4().hex[:16]
         _live_progress_update(wid,mid,"saving","Extraction validated. Saving the result to Review Studio…",92)
@@ -2787,13 +2792,35 @@ def _agent_tool_execute(wid:str, name:str, args:dict[str,Any])->dict[str,Any]:
         return {"ok":False,"error":f"{type(exc).__name__}: {str(exc)[:600]}"}
 
 
-def _live_progress_update(wid:str,mid:str,phase:str,message:str,percent:int,status:str="processing"):
+def _live_progress_update(wid:str,mid:str,phase:str,message:str,percent:int,status:str="processing",
+                         event:dict[str,Any]|None=None,preview:str|None=None):
     key=(wid,mid)
     with LOCK:
-        LIVE_EXTRACTION_STATE[key]={"workflow_id":wid,"message_id":mid,"phase":phase,"message":message,"percent":max(0,min(100,int(percent))),"status":status,"updated_at":now()}
+        previous=LIVE_EXTRACTION_STATE.get(key) or {}
+        events=list(previous.get("events") or []) if phase!="checking_model" else []
+        input_preview=previous.get("input_preview","") if phase!="checking_model" else ""
+        output_preview=previous.get("output_preview","") if phase!="checking_model" else ""
+        if event:
+            item=dict(event)
+            kind=str(item.get("kind") or "condition")
+            if kind=="preview":
+                if item.get("title")=="Text sent to model":
+                    input_preview=str(item.get("preview") or "")[:4000]
+                else:
+                    output_preview=str(item.get("preview") or "")[:12000]
+            else:
+                item["updated_at"]=now()
+                events.append(item)
+                events=events[-120:]
+        if preview is not None:
+            output_preview=str(preview)[:12000]
+        LIVE_EXTRACTION_STATE[key]={
+            "workflow_id":wid,"message_id":mid,"phase":phase,"message":str(message)[:1200],
+            "percent":max(0,min(100,int(percent))),"status":status,"updated_at":now(),
+            "events":events,"input_preview":input_preview,"output_preview":output_preview,
+        }
         if len(LIVE_EXTRACTION_STATE)>1000:
             for stale in list(LIVE_EXTRACTION_STATE)[:200]: LIVE_EXTRACTION_STATE.pop(stale,None)
-
 
 def _agent_tool_selection(user_text:str)->list[dict[str,Any]]:
     """Send only the small, relevant tool schemas for the current user intent."""
