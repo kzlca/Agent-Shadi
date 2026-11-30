@@ -1169,10 +1169,23 @@ function renderLiveQueueItems(items,selectedId,offset){
 function renderLiveProgress(progress){
   const host=$('#liveExtractionProgress');if(!host)return;
   if(!progress||!['processing','completed','failed'].includes(progress.status)){host.innerHTML='';return;}
-  const labels=[['checking_model','Check model'],['preparing','Prepare message'],['waiting_for_model','AI response'],['validating','Validate output'],['saving','Save result']];
+  const labels=[['checking_model','Check model'],['preparing','Prepare source'],['preprocessing','Preprocess'],['building_prompt','Build prompt'],['streaming','Generate response'],['validating','Validate fields'],['rules','Apply conditions'],['saving','Save result']];
   const order=labels.findIndex(x=>x[0]===progress.phase);
-  const heading=progress.status==='completed'?'Extraction complete':progress.status==='failed'?(progress.phase==='recovery'?'Previous attempt interrupted':'Extraction failed'):'Agent Shadi is processing this message';
-  host.innerHTML=`<div class="live-extraction-progress ${progress.status==='failed'?'failed':progress.status==='completed'?'complete':''}" role="status" aria-live="polite"><div class="live-progress-top"><b>${heading}</b><span>${progress.status==='processing'?`${Math.max(0,Math.min(100,Number(progress.percent)||0))}%`:progress.status==='completed'?'100%':'Attention'}</span></div><div class="live-progress-track"><i style="width:${Math.max(0,Math.min(100,Number(progress.percent)||0))}%"></i></div><p>${esc(progress.message||'Working…')}</p><div class="live-progress-steps">${labels.map((step,i)=>`<span class="${progress.status==='completed'||(order>=0&&i<order)?'done':i===order?'active':''}">${i+1}. ${step[1]}</span>`).join('')}</div></div>`;
+  const heading=progress.status==='completed'?'Extraction complete':progress.status==='failed'?(progress.phase==='recovery'?'Previous attempt interrupted':'Extraction failed'):'Agent Shadi is working through this message';
+  const events=(progress.events||[]).slice(-80);
+  const iconFor=status=>status==='passed'||status==='done'?'✓':status==='skipped'?'–':status==='warning'?'!':status==='active'?'◌':'·';
+  const eventHtml=events.map(item=>'<div class="live-trace-event '+esc(item.status||'')+'"><span>'+iconFor(item.status)+'</span><div><b>'+esc(item.title||'Condition')+'</b><small>'+esc(item.message||'')+'</small></div></div>').join('');
+  const inputPreview=String(progress.input_preview||'');
+  const outputPreview=String(progress.output_preview||'');
+  host.innerHTML='<div class="live-extraction-progress '+(progress.status==='failed'?'failed':progress.status==='completed'?'complete':'')+'" role="status" aria-live="polite">'+
+    '<div class="live-progress-top"><b>'+heading+'</b><span>'+(progress.status==='processing'?Math.max(0,Math.min(100,Number(progress.percent)||0))+'%':progress.status==='completed'?'100%':'Attention')+'</span></div>'+
+    '<div class="live-progress-track"><i style="width:'+Math.max(0,Math.min(100,Number(progress.percent)||0))+'%"></i></div>'+
+    '<p>'+esc(progress.message||'Working…')+'</p>'+
+    '<div class="live-progress-steps">'+labels.map((step,i)=>'<span class="'+(progress.status==='completed'||(order>=0&&i<order)?'done':i===order?'active':'')+'">'+(i+1)+'. '+step[1]+'</span>').join('')+'</div>'+
+    (inputPreview?'<details class="live-trace-preview"><summary>Prepared input sent to the model</summary><pre>'+esc(inputPreview)+'</pre></details>':'')+
+    '<section class="live-trace-output"><div class="live-trace-section-head"><b>Visible model response</b><span>'+(outputPreview?outputPreview.length.toLocaleString()+' chars':'Waiting for structured output')+'</span></div><pre>'+esc(outputPreview||'The model has not started returning its structured response yet. Private reasoning, when provided by a model, is intentionally not displayed.')+'</pre></section>'+
+    '<section class="live-trace-conditions"><div class="live-trace-section-head"><b>Condition-by-condition trace</b><span>'+events.length+' checks</span></div><div class="live-trace-event-list">'+(eventHtml||'<div class="live-trace-empty">Preprocessing and condition checks will appear here as they run.</div>')+'</div></section>'+
+  '</div>';
 }
 function stopLiveProgressPolling(){const r=state.review;if(r.liveProgressTimer){clearInterval(r.liveProgressTimer);r.liveProgressTimer=null;}r.liveProgressMessageId=null;}
 function startLiveProgressPolling(messageId){
@@ -1200,92 +1213,14 @@ function renderLiveMessageDetail(m,position,total,progress=null){
   const processing=m.status==='processing'||progress?.status==='processing';
   const failed=m.status==='failed'||m.status==='interrupted'||progress?.status==='failed';
   const ready=(state.modelHealth||{}).status==='online';
-  const heading=processing?'Extraction in progress':failed?'Extraction needs attention':'Ready for AI extraction';
+  const heading=processing?'Live extraction in progress':failed?'Extraction needs attention':'Ready for AI extraction';
   const action=processing?'Processing…':failed?'Retry with AI':'Extract this message';
-  return `<section class="card review-detail-card live-message-card"><div class="review-detail-head"><div><span class="section-eyebrow">LIVE SOURCE ${position} / ${total}</span><h2>${heading}</h2><div class="review-meta"><span>${esc(m.source||'Unknown source')}</span><span>${esc(m.posted_at||'Date unavailable')}</span><span>${esc(m.status||'queued')}</span></div></div><span class="tag ${failed?'red':processing?'amber':'violet'}">${failed?'ATTENTION REQUIRED':processing?'AI WORKING':'READY'}</span></div><div class="review-source-panel"><div class="review-section-title"><b>Original source message</b><span>Source text remains unchanged</span></div><div class="review-original-text">${esc(m.raw_text||'')}</div><div class="review-source-meta"><span>Source reference</span><b>${esc(m.source_ref||'Not provided')}</b></div></div>${m.error&&!processing?`<div class="review-alert error">Previous attempt: ${esc(m.error)}</div>`:''}<div id="liveExtractionProgress"></div><div class="live-ai-action"><div><b>${processing?'Working on the selected message':failed?'Review the error and retry':'Send this message to your configured model'}</b><small>${processing?'The message is claimed and will remain visible until the result is saved. Do not switch review paths while this request is running.':'Only this message is sent to the LLM. Its result enters Needs Review; nothing is automatically approved.'}</small></div><button class="btn btn-primary" id="liveExtractCurrent" ${processing||!ready?'disabled':''}>✦ ${action}</button></div></section>`;
-}
-async function renderLiveReview(settings){
-  const r=state.review;r.enabled=state.config?.review_mode!==false;const pageSize=Math.max(10,Math.min(500,Number(settings.page_size)||50));
-  const batchWorkflow=await api(`/api/workflows/${workflowId()}`);const batchStats=batchWorkflow.counts||{};
-  const data=await api(`/api/workflows/${workflowId()}/review/live/queue?limit=${pageSize}&offset=${r.offset||0}&q=${encodeURIComponent(r.query||'')}&source=${encodeURIComponent(r.source||'all')}`);
-  r.items=data.items||[];r.total=data.total||0;r.hasMore=!!data.has_more;r.pageSize=data.limit||pageSize;r.sources=data.sources||[];r.liveExtractedWaiting=data.extracted_waiting||0;
-  const activeRecord=!!(r.liveRecord&&r.liveMessage&&r.liveRecord.message_id===r.liveMessage.id);
-  if(!activeRecord&&!r.awaitingAdvance){
-    if(!r.items.some(x=>x.id===r.selectedId))r.selectedId=r.items[Math.min(r.position||0,Math.max(0,r.items.length-1))]?.id||r.items[0]?.id||null;
-    r.position=Math.max(0,r.items.findIndex(x=>x.id===r.selectedId));
-  }
-  const current=activeRecord?r.liveMessage:(r.awaitingAdvance?null:r.items.find(x=>x.id===r.selectedId)||null);
-  const position=activeRecord?r.livePosition:(r.offset+r.position+1);
-  let detail='';
-  if(activeRecord)detail=renderReviewDetail(r.liveRecord,position,r.total+r.liveExtractedWaiting);
-  else if(r.awaitingAdvance)detail=`<section class="card review-detail-card review-awaiting-advance"><span class="section-eyebrow">DECISION SAVED</span><h2>Ready for the next message?</h2><p>Your last AI result was approved or rejected. Manual advance is enabled, so Shadi will wait for your instruction.</p><button class="btn btn-primary" id="reviewContinueNext">Continue to next raw message →</button></section>`;
-  else if(current){
-    try{const progress=await api(`/api/workflows/${workflowId()}/review/live/${current.id}/progress`);r.liveProgress=progress.status==='idle'?null:progress;}
-    catch(e){r.liveProgress=current.status==='processing'?{status:'processing',phase:'waiting_for_model',message:'Checking extraction progress…',percent:35}:null;}
-    detail=renderLiveMessageDetail(current,position,r.total,r.liveProgress)
-  }
-  else detail=empty('Live queue is clear','There are no unprocessed messages available for live AI review.','✓');
-  $('#view-review').innerHTML=`${pageHead('HUMAN-IN-THE-LOOP','Review Studio · Live AI','Choose each raw message, send it to your LLM individually, inspect the structured result, and approve or reject before moving on.',`<button class="btn btn-secondary" data-nav="builder">Extraction schema</button><button class="btn btn-quiet" data-nav="settings">Model settings</button>`)}
-  ${renderReviewPathSwitch('live')}
-  ${renderBatchProcessAction(batchStats,'review')}
-  <section class="review-overview-strip"><div class="review-kpi"><small>Raw messages waiting</small><b>${r.total}</b><span>Not yet sent to AI</span></div><div class="review-kpi"><small>Already extracted</small><b>${r.liveExtractedWaiting}</b><span>Waiting in standard review</span></div><div class="review-kpi"><small>Current source</small><b>${current?esc(current.source||'Unknown'): '—'}</b><span>Selected message</span></div><div class="review-kpi"><small>Model status</small><b class="live-model-state ${state.modelHealth?.status==='online'?'online':'offline'}">${esc(state.modelHealth?.status||'Not checked')}</b><span>${esc(state.modelHealth?.model||'Configure a model')}</span></div><div class="review-mode-card"><div><small>After a decision</small><b>${settings.auto_advance===false?'Manual advance':'Auto-advance'}</b><span>${settings.auto_advance===false?'Wait for your next command':'Select next raw message automatically'}</span></div><label class="review-switch"><input id="reviewStudioAutoAdvance" type="checkbox" ${settings.auto_advance!==false?'checked':''}><i></i></label></div></section>
-  <section class="review-toolbar card"><div class="review-toolbar-main"><div><span class="section-eyebrow">SEQUENTIAL LLM PROCESSING</span><h3>Live AI queue <span class="tag violet">One message per call</span></h3></div><div class="review-toolbar-controls"><select id="reviewPageSize" class="input small"><option value="50" ${pageSize===50?'selected':''}>50 / page</option><option value="100" ${pageSize===100?'selected':''}>100 / page</option><option value="250" ${pageSize===250?'selected':''}>250 / page</option><option value="500" ${pageSize===500?'selected':''}>500 / page</option></select><label class="review-auto-advance"><input id="reviewConfirmBulk" type="checkbox" ${settings.confirm_bulk!==false?'checked':''}><span>Confirm decisions</span></label></div></div><div class="review-filter-row"><input id="reviewSearch" class="input" value="${esc(r.query||'')}" placeholder="Search raw message, source or reference"><select id="reviewSource" class="input"><option value="all">All sources</option>${r.sources.map(x=>`<option value="${esc(x)}" ${r.source===x?'selected':''}>${esc(x)}</option>`).join('')}</select><button id="reviewSearchApply" class="btn btn-secondary">Apply</button><button id="reviewFiltersClear" class="btn btn-quiet">Clear filters</button></div></section>
-  <section class="review-studio-grid"><aside class="card review-queue-panel"><div class="review-panel-head"><div><span class="section-eyebrow">RAW MESSAGE QUEUE</span><h3>Messages <span class="tag amber">${r.total}</span></h3></div><div class="review-page-controls"><button class="btn btn-quiet btn-sm" id="reviewPrevPage" ${r.offset<=0?'disabled':''}>‹</button><button class="btn btn-quiet btn-sm" id="reviewNextPage" ${!r.hasMore?'disabled':''}>›</button></div></div><div class="review-queue-list">${renderLiveQueueItems(r.items,r.selectedId,r.offset)}</div><div class="review-queue-foot"><small>Processing messages stay visible here while Agent Shadi works. Results are saved for human review.</small></div></aside><div class="review-detail-column">${detail}${renderStandaloneReviewLaunchCard()}</div></section>`;
-  $$('[data-review-path]').forEach(b=>b.onclick=()=>switchReviewPath(b.dataset.reviewPath));
-  $$('.review-queue-item[data-live-id]').forEach(el=>{el.onclick=()=>{if(r.liveRecord){toast('Approve or reject the current extracted result first. It will remain available in Review extracted results.','info');return;}r.selectedId=el.dataset.liveId;r.position=Number(el.dataset.index);r.awaitingAdvance=false;renderReview()};el.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();el.click()}}});
-  $('#liveExtractCurrent')?.addEventListener('click',()=>current&&runLiveExtraction(current.id));
-  if(activeRecord){$('#reviewEditCurrent')?.addEventListener('click',()=>openRecordEditor(r.liveRecord));$('#reviewApproveCurrent')?.addEventListener('click',()=>executeReviewAction([r.liveRecord.id],'approve'));$('#reviewRejectCurrent')?.addEventListener('click',()=>executeReviewAction([r.liveRecord.id],'reject'));$('#reviewPrevRecord')?.addEventListener('click',()=>toast('The previous message remains available in the processed review queue.','info'));$('#reviewSkipRecord')?.addEventListener('click',()=>toast('Approve or reject this extraction before continuing.','info'));}
-  $('#reviewContinueNext')?.addEventListener('click',()=>moveReviewSelection(1));
-  $('#reviewStudioAutoAdvance').onchange=()=>saveReviewSettings({enabled:r.enabled,mode:r.mode,processing_path:'live',auto_advance:$('#reviewStudioAutoAdvance').checked});
-  $('#reviewConfirmBulk').onchange=()=>saveReviewSettings({enabled:r.enabled,mode:r.mode,processing_path:'live',confirm_bulk:$('#reviewConfirmBulk').checked});
-  $('#reviewPageSize').onchange=()=>saveReviewSettings({enabled:r.enabled,mode:r.mode,processing_path:'live',page_size:Number($('#reviewPageSize').value)});
-  $('#reviewSearchApply').onclick=()=>{r.query=$('#reviewSearch').value.trim();r.source=$('#reviewSource').value;r.offset=0;r.selectedId=null;r.selected.clear();renderReview()};
-  $('#reviewSearch').onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();$('#reviewSearchApply').click()}};
-  $('#reviewSource').onchange=()=>{r.source=$('#reviewSource').value;r.offset=0;r.selectedId=null;renderReview()};
-  $('#reviewFiltersClear').onclick=()=>{r.query='';r.source='all';r.offset=0;r.selectedId=null;renderReview()};
-  $('#reviewPrevPage').onclick=()=>{r.offset=Math.max(0,r.offset-r.pageSize);r.selectedId=null;renderReview()};
-  $('#reviewNextPage').onclick=()=>{r.offset+=r.pageSize;r.selectedId=null;renderReview()};
-  bindStandaloneReviewLaunchCard();
-  bindBatchProcessAction();
-  bindReviewKeyboard();
-  if(current&&current.status==='processing')startLiveProgressPolling(current.id);
-  else if(r.liveProgressTimer)stopLiveProgressPolling();
-}
-async function runLiveExtraction(messageId){
-  const r=state.review;const message=r.items.find(x=>x.id===messageId)||r.liveMessage;
-  if(!message){toast('Select a raw message first.','error');return;}
-  stopLiveProgressPolling();
-  r.liveProgress={status:'processing',phase:'checking_model',percent:3,message:'Checking the configured model. The selected message is not being changed yet…'};
-  message.status='processing';
-  const button=$('#liveExtractCurrent');if(button){button.disabled=true;button.textContent='Processing…';}
-  const status=$('#reviewCommandState');if(status)status.textContent='AI RUNNING';
-  renderLiveProgress(r.liveProgress);
-  startLiveProgressPolling(messageId);
-  try{
-    const result=await api(`/api/workflows/${workflowId()}/review/live/${messageId}/extract`,{method:'POST'});
-    stopLiveProgressPolling();
-    r.liveProgress={status:'completed',phase:'completed',percent:100,message:'Extraction saved. The structured result is ready for your review.'};
-    r.liveMessage=message;r.liveMessageId=messageId;r.liveRecord=result.record;r.livePosition=r.offset+Math.max(0,r.items.findIndex(x=>x.id===messageId))+1;r.selectedId=messageId;r.awaitingAdvance=false;
-    logReviewCommand(`extract ${r.livePosition}`,`LLM extraction completed. ${Object.keys(result.record.data||{}).length} field(s); record is waiting for your decision.`);
-    await refreshWorkflow();await renderReview();
-  }catch(e){
-    stopLiveProgressPolling();
-    r.liveProgress={status:'failed',phase:'failed',percent:100,message:e.message};
-    renderLiveProgress(r.liveProgress);logReviewCommand(`extract ${messageId}`,e.message,true);toast(e.message,'error');
-    if(button){button.disabled=false;button.textContent='Retry with AI';}if(status)status.textContent='ERROR';
-    // Refresh the raw queue so an interrupted/retryable message is not left looking active.
-    await renderReview().catch(()=>{});
-  }
-}
-
-function renderReviewQueueItems(items,selectedId,offset,selected,mode){
-  if(!items.length)return empty('Nothing to review','Try clearing the filters or run another extraction.','✓');
-  return items.map((r,i)=>{const n=offset+i+1,primary=Object.values(r.data||{}).filter(v=>v!==null&&v!=='').slice(0,2).join(' · ')||'Unclassified record';const flags=(r.errors||[]).length?'error':(r.warnings||[]).length?'warning':'clean';return `<div role="button" tabindex="0" class="review-queue-item ${r.id===selectedId?'active':''}" data-id="${r.id}" data-index="${i}"><span class="review-row-number">${n}</span>${mode==='batch'?`<input class="review-select-check" type="checkbox" value="${r.id}" ${selected.has(r.id)?'checked':''} aria-label="Select row ${n}">`:''}<span class="review-queue-copy"><b>${esc(primary)}</b><small>${esc(r.source||'Unknown source')} · ${esc(r.posted_at||'No date')}</small><span class="review-queue-tags"><i class="${flags}"></i>${Math.round((r.confidence||0)*100)}% confidence ${(r.errors||[]).length?`· ${(r.errors||[]).length} errors`:''}</span></span></div>`}).join('');
-}
-function renderReviewDetail(r,position,total){
-  const fields=Object.entries(r.data||{}).map(([key,value])=>`<div class="review-field-card"><small>${esc(key)}</small><b>${esc(value===null?'—':typeof value==='object'?JSON.stringify(value):value)}</b><em>${esc(r.provenance?.[key]||'No provenance provided')}</em></div>`).join('');
-  const warnings=(r.warnings||[]).map(x=>`<div class="review-alert warning">${esc(x)}</div>`).join('');const errors=(r.errors||[]).map(x=>`<div class="review-alert error">${esc(x)}</div>`).join('');
-  return `<section class="card review-detail-card"><div class="review-detail-head"><div><span class="section-eyebrow">RECORD ${position} / ${total}</span><h2>${esc(Object.values(r.data||{}).filter(Boolean).slice(0,2).join(' · ')||'Unclassified record')}</h2><div class="review-meta"><span>${esc(r.source||'Unknown source')}</span><span>${esc(r.posted_at||'Date unavailable')}</span><span>${esc(r.engine||'Extraction engine')}</span><span>Confidence ${Math.round((r.confidence||0)*100)}%</span></div></div><span class="tag amber">NEEDS REVIEW</span></div><div class="review-decision-bar"><button class="btn btn-secondary" id="reviewEditCurrent">✎ Edit fields</button><button class="btn btn-quiet" id="reviewPrevRecord" ${position<=1?'disabled':''}>← Previous</button><button class="btn btn-quiet" id="reviewSkipRecord">Skip</button><button class="btn btn-danger" id="reviewRejectCurrent">Reject</button><button class="btn btn-success" id="reviewApproveCurrent">✓ Approve ${state.review.mode==='guided'&&state.review.settings?.auto_advance!==false?'& next':''}</button></div><div class="review-detail-grid"><div class="review-source-panel"><div class="review-section-title"><b>Original source message</b><span>Immutable evidence</span></div><div class="review-original-text">${esc(r.raw_text||'Original message unavailable')}</div><div class="review-source-meta"><span>Source reference</span><b>${esc(r.source_ref||'Not provided')}</b></div></div><div class="review-output-panel"><div class="review-section-title"><b>Structured extraction</b><span>${Object.keys(r.data||{}).length} fields</span></div><div class="review-fields-grid">${fields||empty('No extracted fields','Edit this record or inspect its original source.')}</div></div></div>${errors}${warnings}<div class="review-detail-footer"><span>Record ID <code>${esc(r.id)}</code></span><span>Created ${esc((r.created_at||'').slice(0,19).replace('T',' '))}</span></div></section>`;
+  return '<section class="card review-detail-card live-message-card"><div class="review-detail-head"><div><span class="section-eyebrow">LIVE SOURCE '+position+' / '+total+'</span><h2>'+heading+'</h2><div class="review-meta"><span>'+esc(m.source||'Unknown source')+'</span><span>'+esc(m.posted_at||'Date unavailable')+'</span><span>'+esc(m.status||'queued')+'</span></div></div><span class="tag '+(failed?'red':processing?'amber':'violet')+'">'+(failed?'ATTENTION REQUIRED':processing?'AI RUNNING':'READY')+'</span></div>'+
+    '<div class="review-source-panel live-source-preview"><div class="review-section-title"><b>Original source message</b><span>Read-only input</span></div><div class="review-original-text">'+esc(m.raw_text||'Original message unavailable')+'</div></div>'+
+    '<div id="liveExtractionProgress">'+(progress?'<div class="live-extraction-progress"><p>'+esc(progress.message||'Working…')+'</p></div>':'')+'</div>'+
+    '<div class="review-decision-bar"><button class="btn btn-primary" id="liveExtractCurrent" '+(processing||!ready?'disabled':'')+'>✧ '+action+'</button><span id="reviewCommandState" class="tag '+(processing?'amber':'neutral')+'">'+(processing?'AI RUNNING':ready?'MODEL READY':'MODEL OFFLINE')+'</span></div>'+
+    '<p class="help">Watch the prepared model input, the visible generated JSON response, and each deterministic condition or validation check. Hidden model reasoning is not shown.</p>'+
+  '</section>';
 }
 function logReviewCommand(command,result,error=false){const h=state.review.history;h.push({command,result,error});if(h.length>30)h.splice(0,h.length-30)}
 function parseReviewSelection(spec){const r=state.review,items=r.items;const first=r.offset+1,last=r.offset+items.length;const indexes=new Set();for(const part of String(spec||'').split(',')){const m=part.trim().match(/^(\d+)(?:\s*-\s*(\d+))?$/);if(!m)throw new Error(`Invalid row selection: ${part}`);const a=Number(m[1]),b=Number(m[2]||m[1]);if(a<first||b<a||b>last||b-a>499)throw new Error(`Choose visible row numbers between ${first} and ${last}.`);for(let n=a;n<=b;n++)indexes.add(n-first);}return [...indexes].sort((a,b)=>a-b).map(i=>items[i].id)}
