@@ -214,7 +214,7 @@ class ReviewTerminal:
                 shade = RED if status == "FAILED" else YELLOW if status == "INTERRUPTED" else CYAN
                 source = shorten(item.get("source") or "Unknown source", 18)
                 message = shorten(item.get("raw_text"), max(20, min(cols - 40, 65)))
-                print(f"{color(f'{i:>2}', PURPLE)}  {color(f"{status:<11}", shade)} {source:<18} {message}")
+                print(f"{color(f'{i:>2}', PURPLE)}  {color(f'{status:<11}', shade)} {source:<18} {message}")
         else:
             print(color(" #   CONF.  STATE        SOURCE / EXTRACTED PREVIEW", BOLD))
             for i, item in enumerate(self.items, 1):
