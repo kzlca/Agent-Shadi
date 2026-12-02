@@ -22,20 +22,57 @@ def compact_fingerprint(text: str) -> str:
     compact = re.sub(r"[^\w\u0600-\u06ff]+", "", normalized)
     return hashlib.sha256(compact.encode("utf-8")).hexdigest() if compact else ""
 
-def preprocess_for_ai(text: str, options: dict[str, Any] | None = None) -> str:
+def preprocess_for_ai(text: str, options: dict[str, Any] | None = None, on_step: Any | None = None) -> str:
+    """Prepare a model copy and optionally report each deterministic operation."""
     options = options or {}
-    out = normalize_persian(text, digits=bool(options.get("normalize_digits", False)), zwnj=options.get("zwnj", " "))
+
+    def report(title: str, message: str, status: str = "done") -> None:
+        if on_step is not None:
+            try:
+                on_step({"kind": "condition", "title": title, "message": message, "status": status})
+            except Exception:
+                # Observability must never interrupt the extraction pipeline.
+                pass
+
+    digits_enabled = bool(options.get("normalize_digits", False))
+    out = normalize_persian(text, digits=digits_enabled, zwnj=options.get("zwnj", " "))
+    report(
+        "Normalize text",
+        "Persian/Arabic characters and whitespace normalized"
+        + ("; Persian and Arabic digits converted" if digits_enabled else "; digit conversion disabled"),
+    )
+
     if options.get("remove_urls"):
+        before = out
         out = re.sub(r"https?://\S+|www\.\S+", " ", out)
+        removed = len(re.findall(r"https?://\S+|www\.\S+", before))
+        report("Remove URLs", f"Applied; {removed} URL(s) removed" if removed else "Applied; no URLs found")
+    else:
+        report("Remove URLs", "Skipped; option is disabled", "skipped")
+
     if options.get("remove_phone_numbers"):
+        before = out
         out = re.sub(r"(?<!\d)(?:\+98|0098|0)?9\d{9}(?!\d)", " ", out)
-    for pattern in options.get("remove_patterns", [])[:30]:
-        try: out = re.sub(str(pattern), " ", out, flags=re.I | re.M)
-        except re.error: continue
+        removed = len(re.findall(r"(?<!\d)(?:\+98|0098|0)?9\d{9}(?!\d)", before))
+        report("Remove phone numbers", f"Applied; {removed} phone number(s) removed" if removed else "Applied; no matching phone numbers found")
+    else:
+        report("Remove phone numbers", "Skipped; option is disabled", "skipped")
+
+    patterns = options.get("remove_patterns", [])[:30]
+    if not patterns:
+        report("Custom removal patterns", "Skipped; no patterns configured", "skipped")
+    for index, pattern in enumerate(patterns, 1):
+        try:
+            before = out
+            out = re.sub(str(pattern), " ", out, flags=re.I | re.M)
+            changed = before != out
+            report(f"Custom pattern #{index}", "Applied; matching text removed" if changed else "Applied; no match found")
+        except re.error as exc:
+            report(f"Custom pattern #{index}", f"Skipped; invalid regular expression ({exc})", "warning")
+
     out = re.sub(r"[ \t]+", " ", out)
     out = re.sub(r"\n{3,}", "\n\n", out)
     return out.strip()
-
 def segment_messages(text: str, mode: str = "blank_lines", delimiter: str = "") -> list[str]:
     text = str(text or "").replace("\r\n", "\n").replace("\r", "\n").lstrip("\ufeff")
     if not text.strip(): return []

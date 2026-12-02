@@ -10,6 +10,9 @@ import curses
 import json
 import math
 import os
+import queue
+import threading
+import time
 from pathlib import Path
 
 try:
@@ -49,6 +52,9 @@ class ReviewDesk:
         self.selected: set[str] = set()
         self.awaiting_advance = False
         self.live_record: dict[str, Any] | None = None
+        self.live_progress: dict[str, Any] = {}
+        self.live_task: dict[str, Any] | None = None
+        self.live_follow = True
         self.issue = "all"
         self.detail_scroll = 0
         self.extract_scroll = 0
@@ -274,28 +280,25 @@ class ReviewDesk:
         yellow = curses.color_pair(5) | curses.A_BOLD
         red = curses.color_pair(6) | curses.A_BOLD
         line = curses.color_pair(9)
-        mode = "LIVE AI · ONE RAW MESSAGE PER LLM CALL" if self.path == "live" else "EXTRACTED RESULTS · ONE-BY-ONE APPROVAL"
-        self._put(0, 1, "AGENT SHADI  /  REVIEW DESK", purple)
-        self._put(0, max(2, cols - len(mode) - 3), mode, cyan)
-        self._put(1, 1, f"WORKFLOW  {self.workflow_name}     QUEUE  {len(self.session.items)} visible / {self.session.total} waiting     PAGE OFFSET  {self.session.offset}", dim)
-        self._hline(2, 1, cols - 3, "─", line)
+        mode = "LIVE AI" if self.path == "live" else "REVIEW RESULTS"
+        header = f"{self.workflow_name}  ·  {mode}  ·  {len(self.session.items)} visible / {self.session.total} waiting  ·  offset {self.session.offset}"
+        self._put(0, 1, header, cyan, cols - 3)
 
-        # Three persistent panes: queue, complete original source, and extraction.
-        # The source and extracted values remain visible together while either can
-        # be scrolled independently with Tab selecting the active scroll target.
+        # Keep the three panes, but use one compact dynamic header row. The
+        # extracted values and source text start higher and retain independent scrolling.
         left_w = max(28, min(36, int(cols * 0.30)))
         message_x = left_w + 2
         available = cols - message_x - 3
         message_w = max(30, int(available * 0.56))
         extract_x = message_x + message_w + 1
         extract_w = cols - extract_x - 2
-        self._put(3, 1, "NUMBERED QUEUE", cyan)
-        self._put(3, message_x, "[ ORIGINAL MESSAGE ]" if self.pane_tab == "message" else "ORIGINAL MESSAGE", cyan)
-        self._put(3, extract_x, "[ EXTRACTED VALUES ]" if self.pane_tab == "extraction" else "EXTRACTED VALUES", cyan)
-        self._hline(4, 1, left_w, "─", line)
-        self._hline(4, message_x, message_w, "─", line)
-        self._hline(4, extract_x, extract_w, "─", line)
-        list_top, list_bottom = 5, rows - 5
+        self._put(1, 1, "NUMBERED QUEUE", cyan)
+        self._put(1, message_x, "[ ORIGINAL MESSAGE ]" if self.pane_tab == "message" else "ORIGINAL MESSAGE", cyan)
+        self._put(1, extract_x, "[ EXTRACTED VALUES ]" if self.pane_tab == "extraction" else "EXTRACTED VALUES", cyan)
+        self._hline(2, 1, left_w, "─", line)
+        self._hline(2, message_x, message_w, "─", line)
+        self._hline(2, extract_x, extract_w, "─", line)
+        list_top, list_bottom = 3, rows - 5
         item_height = 2
         list_capacity = max(1, (list_bottom - list_top) // item_height)
         start = max(0, min(self.index - list_capacity + 1, max(0, len(self.session.items) - list_capacity)))
@@ -323,19 +326,20 @@ class ReviewDesk:
             self._put(list_top + screen_row * item_height, left_w, "│", dim)
             self._put(list_top + screen_row * item_height + 1, left_w, "│", dim)
 
-        item = self.current_item()
-        content_top = 8
+        # Keep the extracted message in the inspector while it awaits a decision,
+        # even though its source row has left the pending queue.
+        item = self.live_record or self.current_item()
+        content_top = 4
         content_height = max(1, rows - content_top - 5)
         if self.awaiting_advance:
-            self._put(5, message_x, "DECISION SAVED", green, message_w)
-            self._put(6, message_x, "Auto-advance is OFF. Press Enter or N for the next item.", dim, message_w)
-            self._put(5, extract_x, "WAITING FOR OPERATOR", yellow, extract_w)
+            self._put(3, message_x, "DECISION SAVED", green, message_w)
+            self._put(4, message_x, "Auto-advance is OFF. Press Enter or N for the next item.", dim, message_w)
+            self._put(3, extract_x, "WAITING FOR OPERATOR", yellow, extract_w)
         elif item is None:
-            self._put(5, message_x, "Queue is clear.", green, message_w)
-            self._put(5, extract_x, "No extraction selected.", dim, extract_w)
+            self._put(3, message_x, "Queue is clear.", green, message_w)
+            self._put(3, extract_x, "No extraction selected.", dim, extract_w)
         else:
-            self._put(5, message_x, f"SOURCE  {item.get('source') or 'Unknown source'}", yellow, message_w)
-            self._put(6, message_x, f"DATE    {item.get('posted_at') or 'Unavailable'}", dim, message_w)
+            self._put(3, message_x, f"SOURCE  {item.get('source') or 'Unknown source'}  ·  DATE  {item.get('posted_at') or 'Unavailable'}", yellow, message_w)
             raw = item.get("raw_text", "Original message unavailable")
             message_lines = self._wrap(raw, message_w - 2)
             self.detail_scroll = min(self.detail_scroll, max(0, len(message_lines) - content_height))
@@ -354,7 +358,9 @@ class ReviewDesk:
                       for field in schema_fields if isinstance(field, dict)}
             palette = [3, 4, 5, 2, 9]
             extraction_lines: list[tuple[str, int]] = []
-            if not (self.path == "processed" or self.live_record):
+            if self.path == "live" and (self.live_task or self.live_progress):
+                extraction_lines = self._live_extraction_lines(extract_w, schema_fields)
+            elif not (self.path == "processed" or self.live_record):
                 extraction_lines.append(("No extraction yet. Switch to Live AI and extract this message first.", dim))
             else:
                 ordered_keys = [str(field.get("name")) for field in schema_fields if isinstance(field, dict) and str(field.get("name")) in data]
@@ -376,7 +382,11 @@ class ReviewDesk:
                     value_lines = self._wrap(value_text, max(8, extract_w - 5))
                     extraction_lines.extend((f"  {line}", value_attr) for line in value_lines)
                     extraction_lines.append(("", dim))
-            self.extract_scroll = min(self.extract_scroll, max(0, len(extraction_lines) - content_height))
+            if self.live_task and self.live_follow:
+                # Follow the newest streamed JSON unless the operator scrolls back.
+                self.extract_scroll = max(0, len(extraction_lines) - content_height)
+            else:
+                self.extract_scroll = min(self.extract_scroll, max(0, len(extraction_lines) - content_height))
             for offset, (ln, attr) in enumerate(extraction_lines[self.extract_scroll:self.extract_scroll + content_height]):
                 self._put(content_top + offset, extract_x, ln, attr, extract_w - 1)
             if len(extraction_lines) > content_height:
@@ -387,7 +397,7 @@ class ReviewDesk:
         # Draw pane separators last. Text is clipped to cell widths above, and
         # these hard borders make the message/extraction boundary explicit even
         # with RTL scripts or long unbroken English/URL tokens.
-        self._vline(3, rows - 4, left_w, "│", line)
+        self._vline(1, rows - 4, left_w, "│", line)
         self._vline(3, rows - 4, extract_x - 1, "│", line)
         self._hline(rows - 4, 1, cols - 3, "─", line)
         auto = "AUTO-NEXT" if self.session.review_settings.get("auto_advance", True) else "PAUSE AFTER DECISION"
@@ -649,6 +659,8 @@ class ReviewDesk:
         for rid in ids:
             self.selected.discard(rid)
         self.live_record = None
+        self.live_progress = {}
+        self.live_follow = True
         old_index = self.index
         self.refresh(preserve=False)
         self.index = min(old_index, max(0, len(self.session.items) - 1))
@@ -672,28 +684,268 @@ class ReviewDesk:
             self.message("Nothing is focused.", True); return
         self._decision("reject", [str(item["id"])])
 
+    def _live_extraction_lines(self, panel_width: int, schema_fields: list[dict[str, Any]]) -> list[tuple[str, int]]:
+        """Render a compact, state-aware live extraction view.
+
+        The old inspector repeated every validation event after completion. Those
+        events remain available in the server's diagnostic state, but they do not
+        belong in the operator's primary review pane. During extraction show the
+        real server phase/percent and a small streaming preview; after completion
+        show the reviewable result and only actionable validation issues.
+        """
+        progress = getattr(self, "live_progress", {}) or {}
+        record = getattr(self, "live_record", None)
+        width = max(10, panel_width - 3)
+        dim = curses.A_DIM
+        cyan = curses.color_pair(3) | curses.A_BOLD
+        green = curses.color_pair(4) | curses.A_BOLD
+        yellow = curses.color_pair(5) | curses.A_BOLD
+        red = curses.color_pair(6) | curses.A_BOLD
+        lines: list[tuple[str, int]] = []
+
+        phase = str(progress.get("phase") or "starting")
+        status = str(progress.get("status") or "processing").lower()
+        percent = max(0, min(100, int(progress.get("percent") or 0)))
+        phase_labels = {
+            "starting": "Starting extraction",
+            "checking_model": "Checking model connection",
+            "preparing": "Preparing message and schema",
+            "preprocessing": "Preparing model input",
+            "building_prompt": "Building model request",
+            "waiting_for_model": "Waiting for local model",
+            "streaming": "Generating structured response",
+            "rules": "Applying extraction rules",
+            "validating": "Validating extracted fields",
+            "saving": "Saving review result",
+            "completed": "Extraction complete",
+            "failed": "Extraction failed",
+            "recovery": "Recovering interrupted extraction",
+        }
+        message = str(progress.get("message") or "").strip()
+
+        # A returned record is authoritative completion, even if a final progress
+        # poll briefly returns an older state. Do not animate completed work.
+        if isinstance(record, dict):
+            data = record.get("data") if isinstance(record.get("data"), dict) else {}
+            errors = record.get("errors") or []
+            warnings = record.get("warnings") or []
+            if not isinstance(errors, list):
+                errors = [errors]
+            if not isinstance(warnings, list):
+                warnings = [warnings]
+
+            lines.append((f"✓ READY FOR REVIEW  ·  {len(data)} fields", green))
+            if errors or warnings:
+                summary_attr = red if errors else yellow
+                lines.append((f"{len(errors)} errors  ·  {len(warnings)} warnings", summary_attr))
+            else:
+                lines.append(("All extracted fields passed validation", green))
+
+            ordered = [str(field.get("name")) for field in schema_fields
+                       if isinstance(field, dict) and str(field.get("name")) in data]
+            ordered.extend(str(key) for key in data if str(key) not in ordered)
+            if not ordered:
+                lines.append(("No structured fields were returned.", yellow))
+            for key in ordered:
+                field = next((f for f in schema_fields
+                              if isinstance(f, dict) and str(f.get("name")) == key), {})
+                label = str(field.get("label") or key.replace("_", " ").title())
+                value = data.get(key)
+                if value is None or value == "":
+                    rendered = "—"
+                elif isinstance(value, (dict, list)):
+                    rendered = json.dumps(value, ensure_ascii=False, separators=(",", ": "))
+                else:
+                    rendered = str(value)
+                lines.append((label, cyan))
+                lines.extend((f"  {part}", green if value not in (None, "") else dim)
+                             for part in self._wrap(rendered, width - 3))
+
+            for heading, values, attr in (("VALIDATION ERRORS", errors, red),
+                                          ("WARNINGS", warnings, yellow)):
+                if values:
+                    lines.append((heading, attr))
+                    for value in values[:5]:
+                        lines.extend((f"  {part}", attr)
+                                     for part in self._wrap(str(value), width - 3)[:2])
+            return lines
+
+        if status == "failed" or phase in {"failed", "recovery"}:
+            lines.append(("× EXTRACTION FAILED", red))
+            if message:
+                lines.extend((part, red) for part in self._wrap(message, width - 2)[:4])
+            else:
+                lines.append((phase_labels.get(phase, "The extraction did not complete"), red))
+            return lines
+
+        if status == "completed" or phase == "completed":
+            lines.append(("✓ EXTRACTION COMPLETE", green))
+            lines.append(("The result is being attached to the review queue.", dim))
+            return lines
+
+        # The spinner is only an activity indicator while the server reports a
+        # processing state. The percentage is always the real backend value.
+        active = status in {"processing", "running", "queued"}
+        spinner_chars = "|/-\\"
+        spinner = spinner_chars[int(time.monotonic() * 8) % len(spinner_chars)] if active else "·"
+        phase_attr = yellow if active else dim
+        lines.append((f"{spinner} LIVE AI  ·  {percent:3d}%", cyan if active else dim))
+        bar_width = max(8, min(24, width - 14))
+        filled = round(bar_width * percent / 100)
+        bar = "█" * filled + "░" * (bar_width - filled)
+        lines.append((f"{bar}  {percent}%", phase_attr))
+        lines.append((phase_labels.get(phase, phase.replace("_", " ").strip().title()), phase_attr))
+        if message and message.lower() not in {phase_labels.get(phase, "").lower(), "working…", "working..."}:
+            lines.extend((f"  {part}", dim) for part in self._wrap(message, width - 2)[:2])
+
+        # Show a small live tail of model output only while tokens are arriving.
+        # Never dump the entire prompt or a completed JSON response into this pane.
+        output_preview = str(progress.get("output_preview") or "")
+        if phase == "streaming" and output_preview:
+            lines.append(("MODEL RESPONSE · LIVE", cyan))
+            tail = output_preview[-420:]
+            preview_lines = self._wrap(tail, width - 2)
+            if len(preview_lines) > 4:
+                preview_lines = preview_lines[-4:]
+            lines.extend((f"  {part}", green) for part in preview_lines)
+
+        # Keep only actionable warnings/errors from the event stream. Successful
+        # per-field validation events are intentionally omitted from the main view.
+        events = progress.get("events") if isinstance(progress.get("events"), list) else []
+        attention = [event for event in events
+                     if isinstance(event, dict)
+                     and event.get("kind") != "preview"
+                     and str(event.get("status") or "").lower() in {"warning", "failed"}]
+        if attention:
+            lines.append(("NEEDS ATTENTION", red if any(str(e.get("status", "")).lower() == "failed" for e in attention) else yellow))
+            for event in attention[-2:]:
+                title = str(event.get("title") or event.get("message") or "Check extraction warning")
+                lines.extend((f"  {part}", red if str(event.get("status", "")).lower() == "failed" else yellow)
+                             for part in self._wrap(title, width - 3)[:2])
+        return lines
+
+    def _poll_live_extraction(self) -> None:
+        # Read progress without blocking curses on the long-running extraction POST.
+        task = getattr(self, "live_task", None)
+        if not task:
+            return
+        now = time.monotonic()
+        if now - float(task.get("last_poll", 0.0)) >= 0.25:
+            task["last_poll"] = now
+            try:
+                progress = api(
+                    "GET",
+                    f"/api/workflows/{self.session.wid}/review/live/{task['message_id']}/progress",
+                )
+                if isinstance(progress, dict) and progress.get("status") != "idle":
+                    self.live_progress = progress
+            except Exception:
+                # A transient progress-read failure must not cancel the POST.
+                pass
+        try:
+            outcome, payload = task["result_queue"].get_nowait()
+        except queue.Empty:
+            return
+
+        self.live_task = None
+        try:
+            final_progress = api(
+                "GET",
+                f"/api/workflows/{self.session.wid}/review/live/{task['message_id']}/progress",
+            )
+            if isinstance(final_progress, dict) and final_progress.get("status") != "idle":
+                self.live_progress = final_progress
+        except Exception:
+            pass
+
+        if outcome == "ok":
+            self.live_record = payload.get("record") if isinstance(payload, dict) else None
+            self.pane_tab = "extraction"
+            self.extract_scroll = 0
+            self.live_follow = True
+            try:
+                self.refresh(preserve=False)
+            except Exception as exc:
+                self.message(f"Extraction completed, but the queue refresh failed: {exc}", True)
+                return
+            self.message("Extraction complete. Review the result, then A approve / R reject / E edit.")
+        else:
+            current_status = str((self.live_progress or {}).get("status") or "")
+            if current_status != "failed":
+                self.live_progress = {
+                    **(self.live_progress or {}),
+                    "phase": "failed",
+                    "status": "failed",
+                    "percent": 100,
+                    "message": str(payload)[:1000],
+                }
+            try:
+                self.refresh(preserve=True)
+            except Exception:
+                pass
+            self.message(f"Live AI extraction failed: {payload}", True)
+
     def extract(self) -> None:
         if self.path != "live":
             self.message("Switch to Live AI with F2 before extracting a raw message.", True); return
         if self.live_record:
             self.message("Decide on the current AI result before extracting another message.", True); return
+        if getattr(self, "live_task", None):
+            self.message("A Live AI extraction is already running. Wait for its result.", True); return
         item = self.current_item()
         if not item:
             self.message("No raw message is focused.", True); return
-        self.message("Sending exactly one selected message to the configured LLM…")
-        self.draw()
-        data = api("POST", f"/api/workflows/{self.session.wid}/review/live/{item['id']}/extract")
-        self.live_record = data.get("record")
+
+        message_id = str(item["id"])
+        for queued_item in self.session.items:
+            if str(queued_item.get("id")) == message_id:
+                queued_item["status"] = "processing"
+                break
+        result_queue: queue.Queue = queue.Queue(maxsize=1)
+        self.live_progress = {
+            "phase": "starting",
+            "status": "processing",
+            "percent": 1,
+            "message": "Starting the one-message extraction request…",
+            "events": [],
+            "input_preview": "",
+            "output_preview": "",
+        }
+        self.live_follow = True
+        self.live_task = {
+            "message_id": message_id,
+            "result_queue": result_queue,
+            "last_poll": 0.0,
+            "started_at": time.monotonic(),
+        }
+
+        def request_extraction() -> None:
+            try:
+                result = api(
+                    "POST",
+                    f"/api/workflows/{self.session.wid}/review/live/{message_id}/extract",
+                )
+                result_queue.put(("ok", result))
+            except Exception as exc:
+                result_queue.put(("error", f"{type(exc).__name__}: {exc}"))
+
+        worker = threading.Thread(
+            target=request_extraction,
+            name=f"agent-shadi-live-extract-{message_id[:8]}",
+            daemon=True,
+        )
+        self.live_task["thread"] = worker
         self.pane_tab = "extraction"
         self.extract_scroll = 0
-        self.refresh(preserve=False)
-        self.message("Extraction complete. Review the result, then A approve / R reject / E edit.")
+        self.message("Live AI started. The right pane will show model preparation, streamed output and validation.")
+        worker.start()
+        self.draw()
 
     def undo(self) -> None:
         if not self.session.undo_token:
             self.message("No undoable decision in this session.", True); return
         result = api("POST", f"/api/workflows/{self.session.wid}/quality/undo", {"undo_token": self.session.undo_token})
-        self.session.undo_token = None; self.live_record = None; self.awaiting_advance = False
+        self.session.undo_token = None; self.live_record = None; self.live_progress = {}; self.live_follow = True; self.awaiting_advance = False
         self.refresh(preserve=False)
         self.message(f"Undo restored {result.get('restored', 0)} action(s).")
 
@@ -703,6 +955,7 @@ class ReviewDesk:
         new_path = "live" if self.path == "processed" else "processed"
         self.save_settings(processing_path=new_path, mode="guided")
         self.session.offset = 0; self.index = 0; self.selected.clear(); self.live_record = None
+        self.live_progress = {}; self.live_follow = True
         self.pane_tab = "message" if new_path == "live" else "extraction"
         self.detail_scroll = 0; self.extract_scroll = 0
         self.batch = False; self.awaiting_advance = False; self.refresh(preserve=False)
@@ -806,6 +1059,20 @@ class ReviewDesk:
             self.extract()
 
     def handle(self, key: Any) -> None:
+        # While the network request runs, scrolling remains available, but other
+        # actions are blocked until the focused message has a result.
+        if getattr(self, "live_task", None):
+            scroll_keys = ("\t", curses.KEY_BTAB, curses.KEY_NPAGE, curses.KEY_PPAGE, "[", "]")
+            if key in ("q", "Q"):
+                self.running = False
+                return
+            if key not in scroll_keys:
+                self.message("Live extraction is still running. Scroll the panes or wait for the result.", True)
+                return
+            if key in (curses.KEY_PPAGE, "["):
+                self.live_follow = False
+            elif key in (curses.KEY_NPAGE, "]"):
+                self.live_follow = True
         # Manual guided mode is a hard pause: do not allow a second record to
         # be approved accidentally until the operator explicitly continues.
         if self.awaiting_advance:
@@ -909,6 +1176,7 @@ class ReviewDesk:
 
     def run(self) -> None:
         while self.running:
+            self._poll_live_extraction()
             self.draw()
             if not self._launch_ready_reported:
                 # The terminal window has received the first fully rendered
@@ -919,7 +1187,15 @@ class ReviewDesk:
                     self.auto_extract_pending = False
                     self.extract()
             try:
+                # A short timeout keeps curses responsive while the background
+                # request runs; without a task, retain blocking keyboard input.
+                try:
+                    self.screen.timeout(120 if getattr(self, "live_task", None) else -1)
+                except (AttributeError, curses.error):
+                    pass
                 key = self.screen.get_wch()
+                if key == -1:
+                    continue
                 if isinstance(key, str) and key == "\x03":
                     self.running=False
                 else:

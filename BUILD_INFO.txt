@@ -1,21 +1,34 @@
-AGENT SHADI 1.8.37 — SOURCE-AVAILABLE RELEASE
+AGENT SHADI 1.9.0-beta.1 — BETA SOURCE RELEASE CANDIDATE
 
 Product focus
-- Local-first data-preparation workbench for turning unstructured source material into structured, reviewable datasets.
-- Multiple input methods: pasted text, supported files, built-in browser collection workflows, and customer-configurable web connectors.
-- Workflow-specific schemas, examples, prompts, deterministic rules, provenance, normalization, quality checks, duplicate review, and human approval.
-- Curated Golden Data is produced through controlled extraction, validation, human review, and export; AI output alone is not treated as ground truth.
-- One manually selected page or channel per browser collection run.
+- Local-first data-preparation workbench for transforming unstructured source material into structured, reviewable datasets.
+- Inputs include pasted text, supported files, built-in browser collection workflows, and customer-configurable web connectors. Telegram and Rubika runs can process multiple saved targets sequentially on the selected platform, with manual operator selection and verification for every channel.
+- Workflow-specific schemas, prompts, examples, deterministic rules, provenance, normalization, quality checks, duplicate review, human approval, and CSV/XLSX/JSON export.
+- Dashboard and Workflow Builder refinements, animated Shadi mascot, larger extraction-instruction editor, and starter examples for property, job, and car workflows.
+- Live AI Review streams the visible model response and reports preprocessing, rules, guardrails, and validation events without displaying provider-private reasoning.
+- Private Workspace adds opt-in password-authenticated remote host/client modes. A separate loopback-bound extraction API is exposed through ngrok or a temporary Cloudflare Quick Tunnel; the main application is not exposed.
+- Remote job progress uses authenticated SSE with heartbeats and event-cursor reconnection. Older hosts without the stream endpoint retain a polling compatibility path.
 
-Version
-- The application version is read from the root VERSION file and rendered consistently in the sidebar, static asset cache keys, diagnostics metadata, and health endpoint.
+Remote Compute boundaries
+- Only a selected source message, its optional timestamp, and allowlisted extraction settings are sent to the host. Local databases, browser profiles, cookies, collector credentials, and connector sessions remain on the client.
+- Host job payloads/results remain in process memory and expire after up to 30 minutes after completion; they are not written to the host workflow database. Client results are saved in the client's own workspace.
+- Host password is stored as a salted PBKDF2-HMAC-SHA256 digest. The ngrok authtoken and signing secret are stored in the private host data file; the client bearer token is stored in the private client data file. These files are not encrypted by the application. POSIX systems receive best-effort 0700 directory and 0600 file modes; Windows access follows inherited filesystem ACLs and must be restricted to the intended user.
+- Access tokens expire after 365 days. Changing the host password revokes all issued tokens; disconnect removes only the local saved token.
+- Application-level request and body counters are approximate, reset on application restart, and are not provider billing metrics. The worker disables forwarded-header proxy interpretation and shares failed-login throttling across the local tunnel peer.
 
-Verification recorded for this source package
-- Python test suite: 350 passed, 8 skipped (browser/Chromium-dependent tests).
-- Python compilation and frontend JavaScript syntax checks are part of the repository CI workflow.
-- Live authenticated collection requires validation on the operator's own browser sessions and current source websites.
+Recorded verification (2026-12-02)
+- Local environment: Python 3.14.7, pytest 9.2.0, Node.js 26.10.0.
+- Final Stage 4 release-candidate regression suite, including the post-review corrections, in an isolated source copy: 394 passed, 8 skipped, 5 warnings, 3 subtests (Python 3.14.7 / pytest 9.2.0).
+- Focused Remote Compute, workflow-deletion, and source-group tests: 37 passed. The post-review workflow/source-group subset also passed independently: 10 passed.
+- Final review corrections: paused extraction runs now block workflow deletion; the agent-facing collection tool describes sequential processing of all configured saved targets with manual selection and verification; the Review Desk executable mode is preserved.
+- Python compilation and frontend JavaScript syntax checks passed.
+- Stage 4 isolated application smoke test passed: startup, /health, versioned dashboard assets, frontend JavaScript and CSS, manual health-refresh wiring, workflow-deletion retention warning, Remote Compute privacy flags and traffic counters, and owner-only temporary data directory.
+- Stage 4 public-ngrok real-model test passed using Qwen3.5-9B-Q6_K on loopback: 6/6 synthetic fields populated, 35 SSE progress updates, visible model-response preview, one streaming job submission, and no status polling. Measured 1,586 request-body bytes and 12,895 response-body bytes (14,481 combined application-body bytes); these are application-level estimates, not provider billing measurements.
+- The public-ngrok test used an isolated host and client on the same computer but traversed the public HTTPS tunnel. Independent office-to-home testing from a second physical computer has not yet been completed.
+- Eight tests requiring real Playwright and system Chromium were skipped because that browser runtime was unavailable in the test environment.
+- Remote Compute remains beta; acceptance testing on the intended office/home networks is still required.
 
-License and privacy
-- Source-available under the PolyForm Noncommercial License 1.0.0. This is not an OSI-approved open-source license.
-- Commercial use requires separate written permission; see COMMERCIAL-LICENSING.md.
-- Examples are synthetic. No local database, browser profile, credentials, connector settings, or customer collection archive is included.
+Release and privacy
+- Source-available under the PolyForm Noncommercial License 1.0.0. This is not an OSI-approved open-source license. Commercial use requires separate written permission; see COMMERCIAL-LICENSING.md.
+- Repository examples and recorded integration tests use synthetic messages. No local database, browser profile, credentials, ngrok authtoken, customer collection archive, or local model file is included.
+- The local SQLite database is not encrypted by the application. Host and client remote-compute config files are not encrypted at rest; protect the operating-system account, filesystem permissions/ACLs, and backups.

@@ -49,15 +49,161 @@ def build_messages(raw: str, fields: list[dict[str,Any]], prompt: str, examples:
     messages.append({"role":"user","content":json.dumps(task,ensure_ascii=False)})
     return messages
 
-def call_llm(raw: str, fields: list[dict[str,Any]], prompt: str, examples: list[dict[str,Any]], settings: dict[str,Any], preprocessing: dict[str,Any] | None = None) -> tuple[dict[str,Any], dict[str,Any]]:
+def _emit_progress(callback: Any | None, phase: str, message: str, percent: int, *,
+                   event: dict[str, Any] | None = None) -> None:
+    if callback is None:
+        return
+    update: dict[str, Any] = {"phase": phase, "message": message, "percent": percent}
+    if event is not None:
+        update["event"] = event
+    try:
+        callback(update)
+    except Exception:
+        # Progress callbacks must never interrupt an otherwise valid extraction.
+        pass
+
+
+def _completion_content(data: dict[str, Any]) -> str:
+    try:
+        content = data["choices"][0].get("message", {}).get("content")
+    except (KeyError, IndexError, TypeError, AttributeError):
+        content = None
+    if isinstance(content, list):
+        content = "".join(str(part.get("text", "")) for part in content if isinstance(part, dict))
+    if not isinstance(content, str) or not content.strip():
+        raise ValueError("The model API response did not contain choices[0].message.content")
+    return content
+
+
+def _strip_private_reasoning(content: str) -> str:
+    """Remove tagged private reasoning from previews and stored assistant output."""
+    visible = str(content or "")
+    for tag in ("think", "analysis", "reasoning"):
+        visible = re.sub(rf"<{tag}\b[^>]*>.*?</{tag}\s*>", "", visible, flags=re.I | re.S)
+        # During generation, do not expose content inside an unfinished private block.
+        opening = re.search(rf"<{tag}\b[^>]*>", visible, flags=re.I)
+        closing = re.search(rf"</{tag}\s*>", visible, flags=re.I)
+        if opening and (closing is None or opening.start() > closing.start()):
+            visible = visible[:opening.start()]
+    return visible.strip()
+
+
+def _visible_output_preview(content: str) -> str:
+    """Return only the visible structured answer, never hidden reasoning or prompt text."""
+    visible = _strip_private_reasoning(content)
+    start = visible.find("{")
+    if start < 0:
+        return ""
+    return visible[start:start + 12000]
+
+
+def _stream_chat_completion(client: Any, endpoint: str, headers: dict[str, str],
+                            payload: dict[str, Any], progress_callback: Any) -> tuple[dict[str, Any], str]:
+    streamed = dict(payload)
+    streamed["stream"] = True
+    content_parts: list[str] = []
+    usage: dict[str, Any] = {}
+
+    with client.stream("POST", endpoint, headers=headers, json=streamed) as response:
+        if response.status_code in {400, 404, 405, 422}:
+            # Retry without SSE only when the server explicitly rejects stream mode.
+            response.read()
+            fallback = True
+        else:
+            fallback = False
+            response.raise_for_status()
+            content_type = str(response.headers.get("content-type", "")).lower()
+            if "json" in content_type and "event-stream" not in content_type:
+                data = response.json()
+                content = _completion_content(data)
+                usage = data.get("usage") or {}
+                _emit_progress(progress_callback, "streaming", "The model returned its structured response.", 72)
+                return {"usage": usage}, content
+
+            for raw_line in response.iter_lines():
+                line = raw_line.decode("utf-8", errors="replace") if isinstance(raw_line, bytes) else str(raw_line)
+                line = line.strip()
+                if not line or line.startswith(":"):
+                    continue
+                if line.startswith("data:"):
+                    line = line[5:].strip()
+                if line == "[DONE]":
+                    break
+                try:
+                    chunk = json.loads(line)
+                except (json.JSONDecodeError, TypeError):
+                    continue
+                if isinstance(chunk.get("usage"), dict):
+                    usage = chunk["usage"]
+                choices = chunk.get("choices") or []
+                if not choices or not isinstance(choices[0], dict):
+                    continue
+                choice = choices[0]
+                delta = choice.get("delta") or {}
+                # Consume public assistant content only. reasoning_content, analysis,
+                # thoughts and other provider-private fields are intentionally ignored.
+                piece = delta.get("content")
+                if piece is None and isinstance(choice.get("message"), dict):
+                    piece = choice["message"].get("content")
+                if isinstance(piece, list):
+                    piece = "".join(str(part.get("text", "")) for part in piece if isinstance(part, dict))
+                if not isinstance(piece, str) or not piece:
+                    continue
+                content_parts.append(piece)
+                content = "".join(content_parts)
+                preview = _visible_output_preview(content)
+                if preview:
+                    _emit_progress(
+                        progress_callback, "streaming",
+                        f"Receiving visible structured output ({len(preview)} characters)…",
+                        min(72, 39 + len(preview) // 180),
+                        event={"kind":"preview","title":"Visible model output","message":"The model is generating its structured answer.","status":"active","preview":preview},
+                    )
+
+    if fallback:
+        response = client.post(endpoint, headers=headers, json=payload)
+        response.raise_for_status()
+        data = response.json()
+        return data, _completion_content(data)
+
+    content = "".join(content_parts)
+    if not content.strip():
+        raise ValueError("The model stream ended without a visible assistant response.")
+    return {"usage": usage}, content
+
+
+def call_llm(raw: str, fields: list[dict[str,Any]], prompt: str, examples: list[dict[str,Any]],
+             settings: dict[str,Any], preprocessing: dict[str,Any] | None = None,
+             progress_callback: Any | None = None) -> tuple[dict[str,Any], dict[str,Any]]:
     base=str(settings.get("base_url") or "http://127.0.0.1:1234/v1").rstrip("/")
-    if base.endswith("/chat/completions"): endpoint=base
-    else: endpoint=base+"/chat/completions"
+    endpoint=base if base.endswith("/chat/completions") else base+"/chat/completions"
     model=str(settings.get("model") or "local-model")
     api_key=str(settings.get("api_key") or "")
     input_mode=str(settings.get("input_mode") or "raw")
-    prepared=preprocess_for_ai(raw,preprocessing or {}) if input_mode=="preprocessed" else raw
+    if input_mode == "preprocessed":
+        prepared = preprocess_for_ai(
+            raw, preprocessing or {},
+            on_step=lambda item:_emit_progress(progress_callback,"preprocessing",item["message"],25,event=item),
+        )
+        _emit_progress(
+            progress_callback, "preprocessing", "Prepared text preview: this is the copy that will be sent to the model.",
+            29,
+            event={"kind":"preview","title":"Text sent to model","message":"The first 4,000 characters of the prepared input are shown below.","status":"done","preview":prepared[:4000]},
+        )
+    else:
+        prepared = raw
+        _emit_progress(
+            progress_callback, "preprocessing", "Original source text selected; preprocessing is bypassed.",
+            28,
+            event={"kind":"condition","title":"Use original source","message":"The raw message is sent without preprocessing.","status":"skipped"},
+        )
     messages=build_messages(raw,fields,prompt,examples,prepared)
+    _emit_progress(
+        progress_callback, "building_prompt",
+        f"Prepared the request with {len(fields)} schema field(s), {min(len(examples),20)} example(s), and {len(messages)} message part(s).",
+        34,
+        event={"kind":"stage","title":"Build model request","message":f"{len(fields)} schema field(s) and {min(len(examples),20)} example(s) included. The source preview is shown in the previous step.","status":"done"},
+    )
     payload={"model":model,"temperature":float(settings.get("temperature",0.0)),"messages":messages}
     if settings.get("max_tokens"):
         payload["max_tokens"]=int(settings["max_tokens"])
@@ -66,16 +212,27 @@ def call_llm(raw: str, fields: list[dict[str,Any]], prompt: str, examples: list[
     start=time.time()
     timeout=float(settings.get("timeout",150))
     with httpx.Client(timeout=timeout) as client:
-        response=client.post(endpoint,headers=headers,json=payload)
-        response.raise_for_status()
-        data=response.json()
-    try: content=data["choices"][0]["message"]["content"]
-    except (KeyError,IndexError,TypeError): raise ValueError("The model API response did not contain choices[0].message.content")
-    if isinstance(content,list): content="".join(str(x.get("text", "")) for x in content if isinstance(x,dict))
-    result=parse_json_object(str(content))
+        if progress_callback is None:
+            response=client.post(endpoint,headers=headers,json=payload)
+            response.raise_for_status()
+            data=response.json()
+            content=_completion_content(data)
+        else:
+            _emit_progress(
+                progress_callback, "streaming", "Request sent. Waiting for the first generated response tokens…",
+                38, event={"kind":"stage","title":"Request sent to model","message":"Streaming the model's visible response as it is generated.","status":"active"},
+            )
+            data,content=_stream_chat_completion(client,endpoint,headers,payload,progress_callback)
+    public_content=_strip_private_reasoning(content)
+    result=parse_json_object(public_content)
     allowed={f["name"] for f in fields}
     result={k:v for k,v in result.items() if k in allowed}
-    return result,{"model":model,"elapsed_seconds":round(time.time()-start,2),"usage":data.get("usage",{}),"raw_response":str(content)[:4000]}
+    _emit_progress(
+        progress_callback, "validating", "Model response received. Checking the returned fields…",
+        76, event={"kind":"stage","title":"Model response received","message":"The visible response is ready for deterministic validation.","status":"done"},
+    )
+    return result,{"model":model,"elapsed_seconds":round(time.time()-start,2),"usage":data.get("usage",{}),"raw_response":public_content[:4000]}
+
 
 def _safe_formula(expression: str, values: dict[str,Any]) -> Any:
     """Evaluate arithmetic only. No attribute access, calls, imports or Python execution."""
@@ -108,41 +265,72 @@ def _safe_formula(expression: str, values: dict[str,Any]) -> Any:
     if not math.isfinite(float(result)): raise ValueError("Formula result is not finite")
     return round(float(result),6)
 
-def apply_transform_rules(data: dict[str,Any], rules: list[dict[str,Any]], fields: list[dict[str,Any]], raw_text: str = "") -> tuple[dict[str,Any],dict[str,str],list[str]]:
+def apply_transform_rules(data: dict[str,Any], rules: list[dict[str,Any]], fields: list[dict[str,Any]],
+                         raw_text: str = "", progress_callback: Any | None = None) -> tuple[dict[str,Any],dict[str,str],list[str]]:
     out=dict(data); provenance={}; warnings=[]; allowed={f["name"] for f in fields}
+    labels={f["name"]:str(f.get("label") or f["name"]) for f in fields}
+
+    def report(index: int, kind: str, target: str, status: str, message: str) -> None:
+        if progress_callback is not None:
+            try:
+                progress_callback({"kind":"condition","title":f"Rule #{index} · {kind or 'unknown'}",
+                                   "message":f"{labels.get(target,target or 'no target')}: {message}",
+                                   "status":status})
+            except Exception:
+                pass
+
     for index, rule in enumerate((rules or [])[:100],1):
-        if not isinstance(rule,dict) or not rule.get("enabled",True): continue
+        if not isinstance(rule,dict):
+            report(index,"invalid","", "warning","Skipped because the rule is not an object")
+            continue
         kind=str(rule.get("type") or ""); target=str(rule.get("target") or "")
+        if not rule.get("enabled",True):
+            report(index,kind,target,"skipped","Disabled; not evaluated")
+            continue
         if target not in allowed:
-            warnings.append(f"Rule #{index}: target field '{target}' is not in the schema"); continue
+            warnings.append(f"Rule #{index}: target field '{target}' is not in the schema")
+            report(index,kind,target,"warning","Target field is not in the schema")
+            continue
+        report(index,kind,target,"active","Evaluating configured condition")
+        applied=False
         try:
             if kind=="regex_extract":
-                m=re.search(str(rule.get("pattern") or ""),raw_text,re.I|re.M)
-                if m:
-                    group=int(rule.get("group",1)); out[target]=m.group(group); provenance[target]=f"Rule #{index}: regex extract"
+                match=re.search(str(rule.get("pattern") or ""),raw_text,re.I|re.M)
+                if match:
+                    group=int(rule.get("group",1)); out[target]=match.group(group); provenance[target]=f"Rule #{index}: regex extract"; applied=True
             elif kind=="map_values":
                 mapping=rule.get("mapping") or {}
                 key=str(out.get(target))
-                if key in mapping: out[target]=mapping[key]; provenance[target]=f"Rule #{index}: value map"
+                if key in mapping: out[target]=mapping[key]; provenance[target]=f"Rule #{index}: value map"; applied=True
             elif kind=="scale_number":
                 if out.get(target) not in (None,""):
-                    out[target]=round(float(out[target])*float(rule.get("factor",1))+float(rule.get("offset",0)),6); provenance[target]=f"Rule #{index}: numeric transform"
+                    out[target]=round(float(out[target])*float(rule.get("factor",1))+float(rule.get("offset",0)),6); provenance[target]=f"Rule #{index}: numeric transform"; applied=True
             elif kind=="set_default":
                 if out.get(target) in (None,"") and rule.get("value") not in (None,""):
-                    out[target]=rule["value"]; provenance[target]=f"Rule #{index}: default"
+                    out[target]=rule["value"]; provenance[target]=f"Rule #{index}: default"; applied=True
             elif kind=="formula":
-                out[target]=_safe_formula(str(rule.get("expression") or ""),out); provenance[target]=f"Rule #{index}: formula"
+                out[target]=_safe_formula(str(rule.get("expression") or ""),out); provenance[target]=f"Rule #{index}: formula"; applied=True
             elif kind=="regex_replace":
                 if out.get(target) is not None:
-                    out[target]=re.sub(str(rule.get("pattern") or ""),str(rule.get("replacement") or ""),str(out[target])); provenance[target]=f"Rule #{index}: regex replace"
-            else: warnings.append(f"Rule #{index}: unknown rule type '{kind}'")
-        except Exception as exc: warnings.append(f"Rule #{index} ({kind}) skipped: {exc}")
+                    out[target]=re.sub(str(rule.get("pattern") or ""),str(rule.get("replacement") or ""),str(out[target])); provenance[target]=f"Rule #{index}: regex replace"; applied=True
+            else:
+                warnings.append(f"Rule #{index}: unknown rule type '{kind}'")
+                report(index,kind,target,"warning",f"Unknown rule type '{kind}'")
+                continue
+            report(index,kind,target,"passed" if applied else "skipped",
+                   "Condition matched and the target field was updated" if applied else "Condition did not match or no value needed changing")
+        except Exception as exc:
+            warnings.append(f"Rule #{index} ({kind}) skipped: {exc}")
+            report(index,kind,target,"warning",f"Skipped after an evaluation error: {exc}")
+    if not (rules or []) and progress_callback is not None:
+        try: progress_callback({"kind":"condition","title":"User rules","message":"No transformation rules are configured.","status":"skipped"})
+        except Exception: pass
     return out,provenance,warnings
-
-def coerce_and_validate(data: dict[str,Any], fields: list[dict[str,Any]]) -> tuple[dict[str,Any],list[str]]:
+def coerce_and_validate(data: dict[str,Any], fields: list[dict[str,Any]],
+                        progress_callback: Any | None = None) -> tuple[dict[str,Any],list[str]]:
     out={}; errors=[]
     for field in fields:
-        name,typ=field["name"],field["type"]; value=data.get(name)
+        name,typ=field["name"],field["type"]; value=data.get(name); field_errors=[]
         if value in ("",): value=None
         try:
             if value is not None:
@@ -160,12 +348,22 @@ def coerce_and_validate(data: dict[str,Any], fields: list[dict[str,Any]]) -> tup
                 elif typ=="array" and not isinstance(value,list): raise ValueError("expected array")
                 elif typ=="object" and not isinstance(value,dict): raise ValueError("expected object")
         except (ValueError,TypeError) as exc:
-            errors.append(f"{field['label']}: {exc}"); value=None
-        if field.get("required") and value is None: errors.append(f"Required field '{field['label']}' is empty")
+            field_errors.append(f"{field['label']}: {exc}"); value=None
+        if field.get("required") and value is None:
+            field_errors.append(f"Required field '{field['label']}' is empty")
+        errors.extend(field_errors)
         out[name]=value
+        if progress_callback is not None:
+            try:
+                status="warning" if field_errors else "passed"
+                message="; ".join(field_errors) if field_errors else f"Value satisfies the configured {typ} type" if value is not None else "Value is empty and allowed"
+                progress_callback({"kind":"condition","title":f"Validate · {field.get('label') or name}",
+                                   "message":message,"status":status})
+            except Exception:
+                pass
     return out,errors
-
-def extract_one(raw: str, posted_at: str | None, config: dict[str,Any], model_settings: dict[str,Any]) -> dict[str,Any]:
+def extract_one(raw: str, posted_at: str | None, config: dict[str,Any], model_settings: dict[str,Any],
+               progress_callback: Any | None = None) -> dict[str,Any]:
     fields=config["fields"]
     metadata={"model":None,"elapsed_seconds":0,"usage":{}}
     extraction_mode=str(config.get("extraction_mode") or "ai_plus_rules").strip().lower()
@@ -174,13 +372,16 @@ def extract_one(raw: str, posted_at: str | None, config: dict[str,Any], model_se
     use_llm=extraction_mode!="rules_only" and bool(model_settings.get("enabled",True))
     if extraction_mode=="ai_only" and not use_llm:
         raise ValueError("AI-only extraction is selected, but the LLM is disabled. Enable the model in Model & Settings.")
+
     if use_llm:
         llm_settings=dict(model_settings)
         if extraction_mode=="ai_only":
-            # This mode means the original source text goes straight to the model;
-            # preprocessing toggles are intentionally bypassed as well.
+            # AI-only sends the original message and bypasses deterministic processing.
             llm_settings["input_mode"]="raw"
-        extracted,metadata=call_llm(raw,fields,config.get("prompt", ""),config.get("examples",[]),llm_settings,config.get("preprocessing",{}))
+        extracted,metadata=call_llm(
+            raw,fields,config.get("prompt", ""),config.get("examples",[]),
+            llm_settings,config.get("preprocessing",{}),progress_callback=progress_callback,
+        )
         provenance={k:"LLM" for k,v in extracted.items() if v is not None}
         mode="llm_only" if extraction_mode=="ai_only" else "llm_plus_rules"
     else:
@@ -197,30 +398,54 @@ def extract_one(raw: str, posted_at: str | None, config: dict[str,Any], model_se
                 value=match.group(1).strip()
                 extracted[field["name"]]=value
                 provenance[field["name"]]="Label-based local fallback"
-    # AI-only is a strict path: no profile guardrails, regex rules, value maps,
-    # formulas or other deterministic post-processing may overwrite the model.
+        if progress_callback is not None:
+            _emit_progress(progress_callback,"preprocessing","Rules-only mode uses the original source for explicit label matching.",28,
+                           event={"kind":"condition","title":"Rules-only source handling","message":"No LLM request or prompt preprocessing is performed.","status":"skipped"})
+
+    # AI-only is a strict path: no profile guardrails, user rules or deterministic
+    # post-processing may overwrite values returned by the model.
     if extraction_mode=="ai_only":
         warnings=[]
+        if progress_callback is not None:
+            _emit_progress(progress_callback,"rules","Deterministic guardrails and user rules bypassed by AI-only mode.",82,
+                           event={"kind":"condition","title":"Post-processing rules","message":"Skipped by the selected AI-only extraction mode.","status":"skipped"})
     elif config.get("profile")=="real_estate_fa":
-        guarded,guard_prov,warnings=apply_real_estate_guardrails(raw,extracted)
+        if progress_callback is not None:
+            _emit_progress(progress_callback,"rules","Applying real-estate domain guardrails…",82,
+                           event={"kind":"stage","title":"Real-estate guardrails","message":"Checking domain-specific safeguards before user-defined rules.","status":"active"})
+        guarded,guard_prov,warnings=apply_real_estate_guardrails(
+            raw,extracted,
+            progress_callback=lambda item:_emit_progress(progress_callback,"rules",item["message"],84,event=item),
+        )
         extracted=guarded
         provenance.update(guard_prov)
-        # The domain pack supplies specialised defaults, but user-defined
-        # deterministic rules must still run afterward for this workflow.
         extracted,rule_prov,rule_warnings=apply_transform_rules(
-            extracted,config.get("rules",[]),fields,raw_text=raw
+            extracted,config.get("rules",[]),fields,raw_text=raw,
+            progress_callback=lambda item:_emit_progress(progress_callback,"rules",item["message"],88,event=item),
         )
         provenance.update(rule_prov)
         warnings.extend(rule_warnings)
     else:
-        extracted,rule_prov,warnings=apply_transform_rules(extracted,config.get("rules",[]),fields,raw_text=raw)
+        extracted,rule_prov,warnings=apply_transform_rules(
+            extracted,config.get("rules",[]),fields,raw_text=raw,
+            progress_callback=lambda item:_emit_progress(progress_callback,"rules",item["message"],88,event=item),
+        )
         provenance.update(rule_prov)
-    # Non-mutating metadata fields: always retain raw input and its source date outside the custom schema.
-    casted,errors=coerce_and_validate(extracted,fields)
+
+    if progress_callback is not None:
+        _emit_progress(progress_callback,"validating","Checking each field against its configured type and required status…",91,
+                       event={"kind":"stage","title":"Validate schema fields","message":f"Validating {len(fields)} output field(s), one at a time.","status":"active"})
+    casted,errors=coerce_and_validate(
+        extracted,fields,
+        progress_callback=lambda item:_emit_progress(progress_callback,"validating",item["message"],95,event=item),
+    )
     filled=sum(v not in (None,"") for v in casted.values())
     required=sum(bool(f.get("required")) for f in fields)
     req_filled=sum(casted.get(f["name"]) not in (None,"") for f in fields if f.get("required"))
     confidence=round(min(.99,(filled/max(1,len(fields)))*.75+(req_filled/max(1,required))*.25 if required else filled/max(1,len(fields))),2)
+    if progress_callback is not None:
+        _emit_progress(progress_callback,"validating",f"Validation complete. {len(errors)} error(s), {len(warnings)} warning(s); confidence {round(confidence*100)}%.",98,
+                       event={"kind":"stage","title":"Quality checks complete","message":f"{len(errors)} error(s) and {len(warnings)} warning(s) reported.","status":"warning" if errors or warnings else "passed"})
     return {"data":casted,"provenance":provenance,"warnings":warnings,"errors":errors,"confidence":confidence,"metadata":metadata,"engine":mode,"posted_at":posted_at}
 
 DEFAULT_GENERIC_PROMPT = "You are a careful data extraction assistant. Extract only information explicitly supported by each source message. Never invent missing values. Preserve names and original language. Follow the field descriptions and return JSON only."

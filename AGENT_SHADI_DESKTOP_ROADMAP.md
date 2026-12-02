@@ -1,6 +1,6 @@
 # Agent Shadi — Desktop Distribution Roadmap
 
-## Current distribution (1.8.37)
+## Current distribution (1.9.0-beta.1)
 
 Agent Shadi is currently a local-first Python application with a browser-based interface served by FastAPI. The supplied launch scripts support Linux, macOS, and Windows where Python and a compatible Chromium-based browser are available. The service binds to `127.0.0.1:8765` when started through the provided scripts.
 

@@ -672,6 +672,133 @@ button{transition:background .16s,border-color .16s,box-shadow .16s,transform .1
 /* Responsive desktop/tablet/mobile */
 @media(max-width:1320px){.shadi-content{padding:18px 18px 26px}.shadi-workspace-grid{grid-template-columns:minmax(0,1fr) 235px}.pipeline-node-grid{gap:8px}.pipeline-node{padding:10px 8px;gap:6px}.pipeline-node-icon{width:25px;height:25px;flex-basis:25px}.shadi-bottom-grid{grid-template-columns:1fr 1fr}.shadi-agent-card{grid-column:1/-1}.agent-workspace{grid-template-columns:minmax(0,1fr) 245px}}
 @media(max-width:1050px){.shadi-sidebar{width:220px;flex-basis:220px}.shadi-hero{grid-template-columns:1.3fr .7fr;}.hero-project-chip{display:none}.shadi-workspace-grid{grid-template-columns:1fr}.node-inspector{min-height:auto}.inspector-footer{margin-top:13px}.pipeline-node-grid{grid-template-columns:repeat(5,minmax(0,1fr))}.agent-workspace{grid-template-columns:1fr}.agent-context-column{display:grid;grid-template-columns:1fr 1fr}.agent-context-warning{grid-column:1/-1}}
+/* Visual Automation responsive map layout — adapt to actual canvas width. */
+.pipeline-card {
+  container-name: pipeline-map;
+  container-type: inline-size;
+}
+
+/* Laptop-width canvases use a two-column flow, with Dataset centered as the
+   final output node instead of being clipped beyond the right edge. */
+@container pipeline-map (max-width: 820px) {
+  .pipeline-canvas {
+    min-height: 0;
+    padding: 22px 16px 18px;
+  }
+  .pipeline-connections { display: none; }
+  .pipeline-node-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    min-height: 0;
+    gap: 20px 16px;
+    align-items: stretch;
+  }
+  .pipeline-node {
+    min-height: 94px;
+    height: 100%;
+    align-items: center;
+    gap: 9px;
+    padding: 12px;
+  }
+  .pipeline-node-copy { gap: 5px; }
+  .pipeline-node:nth-child(3) { grid-column: 2; }
+  .pipeline-node:nth-child(4) { grid-column: 1; }
+  .pipeline-node:nth-child(5) {
+    grid-column: 1 / -1;
+    width: calc(50% - 8px);
+    justify-self: center;
+  }
+  .pipeline-node:nth-child(1)::after,
+  .pipeline-node:nth-child(3)::after {
+    position: absolute;
+    top: 50%;
+    transform: translate(50%, -50%);
+    color: #8e7aff;
+    font-size: 13px;
+    line-height: 1;
+    z-index: 3;
+    pointer-events: none;
+  }
+  .pipeline-node:nth-child(1)::after {
+    content: "→";
+    right: -12px;
+  }
+  .pipeline-node:nth-child(3)::after {
+    content: "←";
+    right: auto;
+    left: -12px;
+    transform: translate(-50%, -50%);
+  }
+  .pipeline-node:nth-child(2)::after,
+  .pipeline-node:nth-child(4)::after {
+    content: "↓";
+    position: absolute;
+    top: auto;
+    right: auto;
+    bottom: -17px;
+    left: 50%;
+    transform: translateX(-50%);
+    color: #8e7aff;
+    font-size: 13px;
+    line-height: 1;
+    z-index: 3;
+    pointer-events: none;
+  }
+  .canvas-legend {
+    position: relative;
+    inset: auto;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px 13px;
+    margin: 14px 0 0;
+    font-size: 8px;
+  }
+}
+
+/* Very narrow map containers fall back to one readable vertical column. */
+@container pipeline-map (max-width: 560px) {
+  .pipeline-canvas { padding: 18px 12px 16px; }
+  .pipeline-node-grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 16px;
+  }
+  .pipeline-node {
+    min-height: 65px;
+    height: auto;
+    align-items: center;
+    padding: 10px;
+  }
+  .pipeline-node:nth-child(5) {
+    grid-column: auto;
+    width: auto;
+    justify-self: stretch;
+  }
+  .pipeline-node-grid .pipeline-node:not(:last-child)::after {
+    content: "↓";
+    position: absolute;
+    top: auto;
+    right: auto;
+    bottom: -14px;
+    left: 50%;
+    transform: translateX(-50%);
+  }
+  .canvas-legend { margin-top: 12px; }
+}
+
+/* Keep the existing phone layout full-width when the viewport breakpoint
+   activates its flex-column treatment. */
+@media (max-width: 760px) {
+  .pipeline-node:nth-child(5) { width: auto; }
+  .pipeline-node-grid .pipeline-node:not(:last-child)::after {
+    content: "↓";
+    top: auto;
+    right: auto;
+    bottom: -15px;
+    left: 50%;
+    transform: translateX(-50%);
+  }
+}
+
 @media(max-width:760px){.shadi-sidebar{position:fixed;left:-270px;width:255px;flex-basis:255px;z-index:30;transition:left .2s;box-shadow:var(--shadow)}.shadi-sidebar.open{left:0}.shadi-topbar{height:58px;flex-basis:58px;padding:0 12px;gap:8px}.crumb{gap:6px}.crumb .crumb-app,.crumb>b{display:none}.crumb strong{max-width:115px}.shadi-topbar .top-search{width:40vw;height:34px;margin-left:auto}.shadi-topbar .top-actions{gap:3px}.shadi-model-pill{display:none}.top-icon{width:29px;height:29px}.shadi-avatar{display:none}.shadi-content{padding:14px 11px 22px}.shadi-hero{display:block;min-height:0;padding:18px 17px 17px;margin-bottom:12px}.shadi-hero-copy{max-width:100%}.shadi-hero h1{font-size:27px}.shadi-hero p{font-size:11px;max-width:100%}.hero-bot-wrap{position:absolute;right:-20px;top:8px;opacity:.24;pointer-events:none}.shadi-bot-hero{width:155px;height:155px}.bot-speech,.bot-orbit{display:none}.hero-capabilities{gap:9px;font-size:8px}.shadi-metric-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;margin-bottom:15px}.shadi-metric-card{padding:11px;min-height:94px}.shadi-metric-card strong{font-size:21px}.metric-symbol{width:25px;height:25px;right:10px;top:10px}.workspace-section-head{display:block}.workspace-section-head h2{font-size:16px}.workspace-head-actions{margin-top:10px;justify-content:space-between}.pipeline-toolbar{padding:0 10px}.pipeline-controls{gap:4px}.canvas-zoom{display:none}.pipeline-canvas{padding:18px 12px 30px;min-height:0}.pipeline-connections{display:none}.pipeline-node-grid{display:flex;flex-direction:column;align-items:stretch;gap:8px;min-height:0}.pipeline-node{min-height:65px;align-items:center;padding:10px}.pipeline-node:after{content:"↓";position:absolute;left:50%;bottom:-15px;color:#8e7aff;font-size:11px;z-index:3}.pipeline-node:last-child:after{display:none}.pipeline-node-copy{flex:1}.pipeline-node-copy strong{margin-top:0}.canvas-legend{left:12px;right:12px;gap:8px;font-size:7px}.canvas-legend .canvas-hint{display:none}.shadi-bottom-grid{grid-template-columns:1fr}.shadi-agent-card{grid-column:auto}.shadi-agent-card .shadi-bot-card{width:90px;height:90px}.agent-page-head{display:block}.agent-model-status{margin-top:12px;width:100%;flex-wrap:wrap}.agent-model-status button{margin-left:auto}.agent-context-column{display:flex}.agent-conversation{height:48vh;min-height:250px}.agent-suggestions{align-items:flex-start}.agent-suggestions>span{width:100%}.agent-composer{align-items:stretch}.agent-composer .btn{padding:8px}.shadi-footer{padding:10px 12px}.footer span{display:block;margin:3px 0}.shadi-content .page-head{display:block}.shadi-content .page-actions{margin-top:12px}}
 @media(prefers-reduced-motion:reduce){*,*:before,*:after{scroll-behavior:auto!important;animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important}}
 
@@ -945,3 +1072,337 @@ body.dashboard-view-active #view-overview{zoom:1.3}
 .diagnostics-actions{display:flex;gap:8px;flex-wrap:wrap}
 .diagnostics-panel pre{margin:0;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;background:#0b1018;border:1px solid #293548;border-radius:10px;padding:12px;min-height:180px;max-height:calc(100vh - 230px);font:11px/1.55 ui-monospace,SFMono-Regular,monospace;color:#c8d4e6;direction:ltr;text-align:left}
 @media(max-width:800px){body.dashboard-view-active #view-overview{zoom:1.08}.diagnostics-panel{right:8px;top:70px;width:calc(100vw - 16px)}}
+
+
+/* Live Review trace: visible generated answer and condition-by-condition decisions. */
+.live-trace-output,.live-trace-conditions{margin-top:12px;padding:12px;border:1px solid var(--line);border-radius:11px;background:var(--surface-2,rgba(8,15,25,.35));min-width:0}
+.live-trace-section-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:9px}
+.live-trace-section-head>b{font-size:12px;color:var(--text)}
+.live-trace-section-head>span{font-size:10px;color:var(--muted);white-space:nowrap}
+.live-trace-output pre,.live-trace-preview pre{margin:0;max-height:250px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;direction:auto;text-align:start;padding:10px;border:1px solid var(--line);border-radius:8px;background:rgba(0,0,0,.18);color:var(--text);font:11px/1.6 ui-monospace,SFMono-Regular,Consolas,monospace}
+.live-trace-output pre{min-height:54px}
+.live-trace-preview{margin-top:12px;padding:10px;border:1px solid var(--line);border-radius:9px}
+.live-trace-preview summary{cursor:pointer;font-size:11px;font-weight:650;color:var(--text)}
+.live-trace-preview pre{margin-top:9px}
+.live-trace-event-list{display:grid;gap:6px;max-height:320px;overflow:auto}
+.live-trace-event{display:grid;grid-template-columns:20px minmax(0,1fr);align-items:start;gap:7px;padding:7px 8px;border:1px solid var(--line);border-radius:8px;background:rgba(255,255,255,.018);min-width:0}
+.live-trace-event>span{display:grid;place-items:center;width:18px;height:18px;border-radius:50%;font-size:11px;font-weight:800;color:var(--muted);background:rgba(128,140,160,.12)}
+.live-trace-event>div{min-width:0}
+.live-trace-event b{display:block;color:var(--text);font-size:11px;line-height:1.35}
+.live-trace-event small{display:block;margin-top:3px;color:var(--muted);font-size:10px;line-height:1.45;overflow-wrap:anywhere}
+.live-trace-event.passed>span,.live-trace-event.done>span{color:#74ddb9;background:rgba(65,180,140,.13)}
+.live-trace-event.warning>span{color:#f1c475;background:rgba(220,165,65,.14)}
+.live-trace-event.skipped>span{color:#9ba7ba;background:rgba(128,140,160,.11)}
+.live-trace-event.active>span{color:#bcb2ff;background:rgba(117,101,225,.18);animation:live-trace-pulse 1.3s ease-in-out infinite}
+.live-trace-empty{padding:10px;color:var(--muted);font-size:11px;line-height:1.5}
+.live-trace-retained{margin-top:12px}
+.live-trace-retained>.live-trace-retained-head{font-size:12px;font-weight:700}
+@keyframes live-trace-pulse{50%{opacity:.45}}
+@media(max-width:680px){
+  .live-trace-output,.live-trace-conditions{padding:9px}
+  .live-trace-output pre,.live-trace-preview pre{max-height:190px}
+  .live-trace-section-head{align-items:flex-start}
+}
+
+/* Structured Telegram / Rubika target editor */
+.channel-target-grid { display:grid; grid-template-columns:minmax(0, 1fr); gap:15px; align-items:stretch; }
+.channel-target-card { min-width:0; }
+.channel-target-card .card-head { align-items:flex-start; }
+.channel-target-card .card-head .help { display:block; margin-top:4px; }
+.channel-target-table-wrap { width:100%; overflow-x:auto; border:1px solid var(--border, rgba(148,163,184,.18)); border-radius:12px; }
+.channel-target-table { width:100%; min-width:700px; border-collapse:separate; border-spacing:0; }
+.channel-target-table th { padding:10px 9px; text-align:left; vertical-align:bottom; font-size:11px; color:var(--muted, #9aa5bd); background:rgba(127,140,170,.07); border-bottom:1px solid var(--border, rgba(148,163,184,.18)); white-space:nowrap; }
+.channel-target-table th small { display:block; margin-top:4px; font-size:10px; font-weight:400; color:var(--muted, #9aa5bd); white-space:normal; }
+.channel-target-table td { padding:8px; vertical-align:middle; border-bottom:1px solid var(--border, rgba(148,163,184,.12)); }
+.channel-target-table tr:last-child td { border-bottom:0; }
+.channel-target-table .channel-target-input { width:100%; min-width:0; min-height:39px; padding:8px 9px; font-size:12px; }
+.channel-target-table td:first-child { min-width:150px; }
+.channel-target-table td:nth-child(2) { min-width:190px; }
+.channel-target-table td:nth-child(3) { min-width:135px; }
+.channel-target-table td:nth-child(4) { min-width:112px; }
+.channel-target-table td:last-child { width:1%; white-space:nowrap; }
+.required-mark { color:var(--danger, #fb7185); font-weight:700; }
+.channel-target-actions { display:flex; flex-wrap:wrap; align-items:center; gap:10px; margin-top:11px; }
+.channel-target-actions small { color:var(--muted, #9aa5bd); font-size:11px; }
+.collection-start-requirements { display:flex; flex-direction:column; gap:5px; margin:4px 0 15px; padding:13px 15px; border:1px solid var(--border, rgba(148,163,184,.2)); border-radius:12px; background:rgba(127,140,170,.06); }
+.collection-start-requirements b { font-size:13px; }
+.collection-start-requirements span { font-size:12px; }
+.collection-start-requirements small { color:var(--muted, #9aa5bd); font-size:11px; }
+@media (max-width: 760px) {
+  .channel-target-grid { grid-template-columns:1fr !important; }
+  .channel-target-card { padding:13px; }
+  .channel-target-table { min-width:660px; }
+  .channel-target-actions { align-items:flex-start; flex-direction:column; }
+}
+
+
+
+/* Live Review Desk: stable, readable panels for a continuously updating run. */
+.live-progress-heading{display:flex;align-items:center;gap:9px;min-width:0}
+.live-progress-orbit{width:9px;height:9px;flex:0 0 9px;border-radius:50%;background:#a99aff;box-shadow:0 0 0 4px rgba(117,101,225,.13);animation:live-orbit-pulse 1.5s ease-in-out infinite}
+.live-extraction-progress.complete .live-progress-orbit{background:#45d6a5;animation:none}
+.live-extraction-progress.failed .live-progress-orbit{background:#d96b7c;animation:none}
+.live-progress-steps{grid-template-columns:repeat(3,minmax(0,1fr));gap:7px}
+.live-progress-step{display:flex!important;justify-content:flex-start!important;gap:7px;min-height:36px!important;padding:7px 8px!important;text-align:left!important;font-size:10px!important}
+.live-progress-step>i{display:grid;place-items:center;width:18px;height:18px;flex:0 0 18px;border-radius:50%;font-size:9px;font-style:normal;background:rgba(128,140,160,.12);color:var(--muted)}
+.live-progress-step>span{min-width:0;text-align:left}
+.live-progress-step.active{border-color:#7565e1!important;background:rgba(117,101,225,.13)!important;color:#e0dbff!important;animation:live-step-glow 1.5s ease-in-out infinite}
+.live-progress-step.active>i{background:#7565e1;color:white}
+.live-progress-step.done{border-color:#28594e!important;background:rgba(65,180,140,.08)!important;color:#73dfb9!important}
+.live-progress-step.done>i{background:rgba(65,180,140,.18);color:#73dfb9}
+.live-trace-input{margin-top:12px;padding:12px;border:1px solid var(--line);border-radius:11px;background:var(--surface-2,rgba(8,15,25,.35));min-width:0}
+.live-trace-input pre{margin:0;max-height:170px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;direction:auto;text-align:start;padding:10px;border:1px solid var(--line);border-radius:8px;background:rgba(0,0,0,.18);color:var(--text);font:11px/1.6 ui-monospace,SFMono-Regular,Consolas,monospace}
+.live-trace-output pre{max-height:300px;min-height:70px}
+.live-trace-event-list{overscroll-behavior:contain;scrollbar-gutter:stable}
+@keyframes live-orbit-pulse{50%{box-shadow:0 0 0 7px rgba(117,101,225,.04);opacity:.65}}
+@keyframes live-step-glow{50%{box-shadow:0 0 0 2px rgba(117,101,225,.10)}}
+@media(max-width:760px){.live-progress-steps{grid-template-columns:repeat(2,minmax(0,1fr))}.live-progress-step{min-height:34px!important}}
+
+/* Compact Live AI status: keep the useful progress bar visible and collapse diagnostics. */
+.live-progress-compact {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 9px 12px;
+}
+.live-progress-compact .live-progress-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 0;
+}
+.live-progress-compact .live-progress-heading {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+}
+.live-progress-compact .live-progress-heading > div { min-width: 0; }
+.live-progress-compact [data-live-heading] { display: block; font-size: .84rem; line-height: 1.25; }
+.live-progress-compact [data-live-message] {
+  display: block;
+  margin-top: 2px;
+  color: var(--muted, #9297a8);
+  font-size: .74rem;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+.live-progress-compact [data-live-percent] { flex: 0 0 auto; font-size: .82rem; font-variant-numeric: tabular-nums; }
+.live-progress-compact .live-progress-track { margin: 0; min-height: 6px; }
+.live-progress-compact .live-progress-details { margin-top: 1px; min-width: 0; }
+.live-progress-compact .live-progress-details > summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: fit-content;
+  cursor: pointer;
+  color: var(--muted, #9297a8);
+  font-size: .7rem;
+  user-select: none;
+}
+.live-progress-compact .live-progress-details[open] {
+  max-height: 260px;
+  overflow: auto;
+  padding-top: 7px;
+}
+.live-progress-compact .live-progress-details section { margin-top: 8px; }
+.live-progress-compact .live-progress-details pre {
+  max-height: 110px;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.live-progress-compact .live-trace-event-list { max-height: 130px; overflow: auto; }
+.live-progress-compact.is-failed [data-live-heading] { color: var(--danger, #ef6a78); }
+.live-progress-compact.is-complete [data-live-heading] { color: var(--success, #51c99a); }
+/* Compact, low-emphasis workflow deletion action. */
+.btn.workflow-delete-btn {
+  width: 34px;
+  min-width: 34px;
+  height: 34px;
+  min-height: 34px;
+  padding: 0 !important;
+  margin-inline-start: 4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  gap: 0;
+  color: var(--muted, #9297a8) !important;
+  background: transparent !important;
+  border: 1px solid transparent !important;
+  border-radius: 8px;
+  box-shadow: none !important;
+  font-size: 0;
+  line-height: 1;
+  opacity: .72;
+  transition: color .15s ease, background .15s ease, border-color .15s ease, opacity .15s ease;
+}
+.btn.workflow-delete-btn svg {
+  display: block;
+  width: 15px;
+  height: 15px;
+  flex: 0 0 auto;
+}
+.btn.workflow-delete-btn:not(:disabled):hover {
+  color: var(--danger, #ef6a78) !important;
+  background: rgba(239, 106, 120, .09) !important;
+  border-color: rgba(239, 106, 120, .22) !important;
+  opacity: 1;
+  transform: none;
+}
+.btn.workflow-delete-btn:disabled {
+  opacity: .28;
+  cursor: not-allowed;
+}
+.btn.workflow-delete-btn:focus-visible {
+  outline: 2px solid var(--accent, #8b7cf6);
+  outline-offset: 2px;
+}
+@media (max-width: 640px) {
+  .btn.workflow-delete-btn {
+    width: 32px;
+    min-width: 32px;
+    height: 32px;
+    min-height: 32px;
+  }
+}
+.workflow-delete-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 5px 8px;
+  padding: 12px;
+  margin: 12px 0;
+  border: 1px solid var(--border, rgba(255,255,255,.12));
+  border-radius: 10px;
+}
+.workflow-delete-summary b { font-variant-numeric: tabular-nums; }
+.workflow-delete-summary span { color: var(--muted, #9297a8); font-size: .84rem; }
+
+
+
+/* Agent Shadi UI polish pass — adaptive flow, progress glow, and balanced goal card. */
+/* Draw connectors from measured node positions; never show stale decorative arrows. */
+.pipeline-connections {
+  display: block !important;
+  overflow: visible;
+}
+.pipeline-node::after { content: none !important; display: none !important; }
+.pipeline-connection-path {
+  fill: none;
+  stroke: url(#pipelineFlowLine);
+  stroke-width: 2.4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-dasharray: 6 7;
+  opacity: .48;
+  filter: drop-shadow(0 0 2px rgba(104, 151, 255, .18));
+  animation: none;
+}
+.pipeline-canvas.is-running .pipeline-connection-path {
+  opacity: .95;
+  stroke-width: 2.8;
+  filter: drop-shadow(0 0 5px rgba(110, 150, 255, .48));
+  animation: pipelineDataTravel 2.8s linear infinite;
+}
+@keyframes pipelineDataTravel { to { stroke-dashoffset: -52; } }
+
+/* A data-transfer glow appears only while a collection / processing run is active. */
+.shadi-progress-card .progress-stage i {
+  transition: box-shadow .25s ease, border-color .25s ease, background .25s ease;
+}
+.shadi-progress-card .progress-stage.complete i {
+  border-color: #3a9c83;
+  background: radial-gradient(circle at 35% 25%, #236b5b, #123b36 76%);
+  box-shadow: 0 0 0 2px rgba(66, 218, 174, .08), 0 0 11px rgba(53, 214, 160, .18);
+}
+.shadi-progress-card .stage-line {
+  position: relative;
+  overflow: hidden;
+  border-radius: 20px;
+}
+.shadi-progress-card .stage-line.complete {
+  background: linear-gradient(90deg, #39bde8, #9573ff 52%, #48ddb5);
+  box-shadow: 0 0 8px rgba(112, 123, 255, .2);
+}
+.shadi-progress-card.is-running .stage-line.complete::after {
+  content: "";
+  position: absolute;
+  inset: -2px auto -2px -35%;
+  width: 35%;
+  background: linear-gradient(90deg, transparent, rgba(255,255,255,.92), transparent);
+  filter: blur(1px);
+  animation: pipelineStatusSweep 1.55s linear infinite;
+}
+.shadi-progress-card.is-running .progress-stage.complete i {
+  box-shadow: 0 0 0 3px rgba(76, 222, 181, .09), 0 0 17px rgba(76, 222, 181, .36);
+}
+.shadi-progress-card.is-running .progress > span {
+  background-size: 210% 100%;
+  box-shadow: 0 0 12px rgba(84, 177, 255, .35);
+  animation: pipelineProgressGlow 1.8s linear infinite;
+}
+@keyframes pipelineStatusSweep { to { left: 110%; } }
+@keyframes pipelineProgressGlow { to { background-position: 210% 0; } }
+
+/* Rebalance the workflow goal into a guided starting panel instead of a shallow banner. */
+.workflow-goal-card {
+  display: grid;
+  grid-template-columns: minmax(220px, .82fr) minmax(0, 1.5fr);
+  align-items: stretch;
+  gap: clamp(18px, 2.2vw, 30px);
+  margin-bottom: 15px;
+  padding: clamp(17px, 2vw, 24px);
+  background: linear-gradient(135deg, #191d32, #151b2a 62%, #14202d);
+  border-color: #34365e;
+}
+.workflow-goal-intro { display: flex; flex-direction: column; align-items: flex-start; min-width: 0; }
+.workflow-goal-intro .section-eyebrow { margin-bottom: 10px; color: #a999ff; }
+.workflow-goal-title-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 11px; }
+.workflow-goal-title-row h3 { margin: 0; font-size: clamp(17px, 1.45vw, 20px); line-height: 1.25; }
+.workflow-goal-intro > p { max-width: 42ch; margin: 12px 0 16px; color: #aeb8d0; font-size: 13px; line-height: 1.65; }
+.workflow-goal-tip { display: flex; align-items: flex-start; gap: 10px; margin-top: auto; padding: 10px 12px; border: 1px solid rgba(126, 111, 218, .24); border-radius: 11px; background: rgba(91, 73, 163, .12); }
+.workflow-goal-tip > span { color: #c3a6ff; font-size: 16px; line-height: 1.1; }
+.workflow-goal-tip b, .workflow-goal-tip small { display: block; }
+.workflow-goal-tip b { color: #e0dcff; font-size: 11px; }
+.workflow-goal-tip small { margin-top: 3px; color: #9da8c8; font-size: 10px; line-height: 1.45; }
+.workflow-goal-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; min-width: 0; align-content: start; }
+.workflow-goal-field { display: flex; flex-direction: column; gap: 7px; min-width: 0; color: #c4cce1; font-size: 11px; font-weight: 650; }
+.workflow-goal-field > span { display: flex; align-items: center; gap: 7px; }
+.workflow-goal-field > span small { color: #7f8ba8; font-size: 9px; font-weight: 500; }
+.workflow-goal-field textarea { width: 100%; min-height: 132px; height: 100%; resize: vertical; padding: 11px 12px; border-color: #343d5a; background: #0d1424; color: #e7eaff; font-size: 12px; line-height: 1.55; }
+.workflow-goal-field textarea:focus { border-color: #8e7aff; box-shadow: 0 0 0 3px rgba(142, 122, 255, .12); }
+.workflow-goal-field textarea::placeholder { color: #7885a2; }
+.workflow-goal-actions { grid-column: 1 / -1; display: flex; align-items: center; flex-wrap: wrap; gap: 9px 13px; padding-top: 2px; }
+.workflow-goal-actions .help { margin: 0; max-width: 54ch; color: #8793af; font-size: 10px; line-height: 1.45; }
+
+/* Shared content rhythm: readable line lengths and cards that can shrink safely. */
+.shadi-content .page-head > div:first-child p { max-width: 68ch; }
+.shadi-content .card > p.muted { max-width: 76ch; }
+.shadi-content .grid > .card, .shadi-content .grid > * { min-width: 0; }
+.shadi-content .card-head { flex-wrap: wrap; }
+
+@media (max-width: 960px) {
+  .workflow-goal-card { grid-template-columns: minmax(0, 1fr); gap: 16px; }
+  .workflow-goal-intro > p { max-width: 68ch; margin-bottom: 12px; }
+  .workflow-goal-tip { margin-top: 0; }
+}
+@media (max-width: 620px) {
+  .workflow-goal-card { padding: 15px; }
+  .workflow-goal-fields { grid-template-columns: minmax(0, 1fr); }
+  .workflow-goal-field textarea { min-height: 108px; }
+  .workflow-goal-actions { align-items: stretch; flex-direction: column; }
+  .workflow-goal-actions .btn { width: 100%; }
+  .shadi-progress-card .progress-stages { gap: 4px; }
+  .shadi-progress-card .progress-stage { font-size: 7px; }
+  .shadi-progress-card .progress-stage i { width: 19px; height: 19px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .pipeline-canvas.is-running .pipeline-connection-path,
+  .shadi-progress-card.is-running .stage-line.complete::after,
+  .shadi-progress-card.is-running .progress > span {
+    animation: none !important;
+  }
+}

@@ -9,6 +9,7 @@ os.environ["STRUCTURA_FLOW_DATA"] = tempfile.mkdtemp(prefix="structura-flow-test
 
 from fastapi.testclient import TestClient
 from app.server import app, get_model_settings, set_model_settings, COLLECT_STATE, LIVE_EXTRACTION_STATE, create_run, conn, now, dumps, init_db, _parse_collector_phase_line, _agent_tool_execute, _collector_source_in_scope
+from app.version import __version__
 
 
 class WorkflowApiTests(unittest.TestCase):
@@ -47,7 +48,7 @@ class WorkflowApiTests(unittest.TestCase):
         response = self.client.get("/api/diagnostics")
         self.assertEqual(response.status_code, 200, response.text)
         data = response.json()
-        self.assertEqual(data["application"]["version"], "1.8.37")
+        self.assertEqual(data["application"]["version"], __version__)
         self.assertIn("collectors", data)
         self.assertIn("privacy", data)
         self.assertNotIn("cookies", data)
@@ -227,7 +228,7 @@ class WorkflowApiTests(unittest.TestCase):
         settings=get_model_settings(); before=dict(settings)
         settings.update({"enabled":True,"allow_rules_only":False,"base_url":"http://127.0.0.1:8180/v1","model":"","connection_verified":False})
         set_model_settings(settings)
-        discovered=["/run/media/kzlca/Home/AI/models/Qwen3.5-9B-Q6_K.gguf"]
+        discovered=["/models/Qwen3.5-9B-Q6_K.gguf"]
         try:
             with patch("app.server._probe_model_endpoint",return_value=discovered):
                 response=self.client.get("/api/settings/model/status?force=true")
@@ -282,6 +283,39 @@ class WorkflowApiTests(unittest.TestCase):
             pending = self.client.get(f"/api/workflows/{wid}/review/queue").json()
             self.assertEqual(pending["total"], 1)
             self.assertEqual(pending["items"][0]["message_id"], mid)
+        finally:
+            set_model_settings(before)
+            from app.server import _reset_model_status_cache
+            _reset_model_status_cache()
+
+    def test_live_progress_streams_visible_output_and_condition_events(self):
+        wid=self.client.post("/api/workflows",json={"name":"Live trace events","template":"custom"}).json()["id"]
+        self.client.post(f"/api/workflows/{wid}/messages/paste",json={"text":"Product: Widget A","source":"Trace test"})
+        item=self.client.get(f"/api/workflows/{wid}/review/live/queue").json()["items"][0]
+        settings=get_model_settings(); before=dict(settings)
+        settings.update({"enabled":True,"allow_rules_only":False,"model":"test-model","base_url":"http://127.0.0.1:1234/v1","connection_verified":True})
+        set_model_settings(settings)
+        fake_result={"data":{"name":"Widget A"},"provenance":{"name":"LLM"},"warnings":[],"errors":[],"confidence":1.0,"engine":"llm","metadata":{"model":"test-model"}}
+
+        def fake_extract(raw,posted_at,config,model_settings,progress_callback=None):
+            progress_callback({"phase":"preprocessing","message":"Normalized source","percent":25,
+                               "event":{"kind":"condition","title":"Normalize text","message":"Digits normalized","status":"done"}})
+            progress_callback({"phase":"streaming","message":"Receiving generated response","percent":55,
+                               "event":{"kind":"preview","title":"Visible model output","message":"Visible structured response","status":"active","preview":'{"name":"Widget A"}'}})
+            progress_callback({"phase":"validating","message":"Field validation complete","percent":95,
+                               "event":{"kind":"condition","title":"Validate · Name","message":"Value satisfies string type","status":"passed"}})
+            return fake_result
+
+        try:
+            with patch("app.server._model_runtime_result",return_value={"ok":True,"status":"online","model":"test-model"}), patch("app.server.extract_one",side_effect=fake_extract):
+                response=self.client.post(f"/api/workflows/{wid}/review/live/{item['id']}/extract")
+            self.assertEqual(response.status_code,200,response.text)
+            progress=self.client.get(f"/api/workflows/{wid}/review/live/{item['id']}/progress").json()
+            titles=[event["title"] for event in progress["events"]]
+            self.assertIn("Normalize text",titles)
+            self.assertIn("Validate · Name",titles)
+            self.assertEqual(progress["output_preview"],'{"name":"Widget A"}')
+            self.assertEqual(progress["status"],"completed")
         finally:
             set_model_settings(before)
             from app.server import _reset_model_status_cache
@@ -407,15 +441,15 @@ class WorkflowApiTests(unittest.TestCase):
     def test_health_and_templates(self):
         home = self.client.get("/")
         self.assertEqual(home.status_code, 200)
-        self.assertIn("AGENT SHADI <span>1.8.37</span>", home.text)
-        self.assertIn("styles.css?v=1.8.37", home.text)
-        self.assertIn("app.js?v=1.8.37", home.text)
+        self.assertIn(f"AGENT SHADI <span>{__version__}</span>", home.text)
+        self.assertIn(f"styles.css?v={__version__}", home.text)
+        self.assertIn(f"app.js?v={__version__}", home.text)
         self.assertNotIn("__APP_VERSION__", home.text)
 
         health = self.client.get("/health")
         self.assertEqual(health.status_code, 200)
         self.assertEqual(health.json()["product"], "Agent Shadi")
-        self.assertEqual(health.json()["version"], "1.8.37")
+        self.assertEqual(health.json()["version"], __version__)
         self.assertEqual(self.client.get("/api/templates/real_estate_fa").status_code, 200)
 
 
@@ -660,6 +694,45 @@ class WorkflowApiTests(unittest.TestCase):
         # Workflow design uses an LLM and should explain the missing connection in rules-only mode.
         disabled = self.client.post(f"/api/workflows/{wid}/design/suggest", json={"brief":"Extract product name, price and location from advertisements"})
         self.assertEqual(disabled.status_code, 400)
+
+    def test_collection_requires_at_least_one_target_for_selected_platform(self):
+        created = self.client.post("/api/workflows", json={"name":"Missing target test","template":"custom"})
+        wid = created.json()["id"]
+        response = self.client.post(
+            f"/api/workflows/{wid}/collect/run",
+            json={"platform":"telegram","start_date":"1405.08.01","end_date":"1405.08.01","date_system":"jalali"},
+        )
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("No Telegram targets", response.json()["detail"])
+
+    def test_collection_accepts_multiple_targets_for_selected_platform(self):
+        created = self.client.post("/api/workflows", json={"name":"Multi-target collection test","template":"custom"})
+        wid = created.json()["id"]
+        config = self.client.get(f"/api/workflows/{wid}/collector").json()
+        config["telegram_channels"] = [
+            {"username":"sample_feed_one"},
+            {"username":"sample_feed_two","search_name":"Second feed"},
+        ]
+        saved = self.client.put(f"/api/workflows/{wid}/collector", json=config)
+        self.assertEqual(saved.status_code, 200, saved.text)
+        self.assertEqual(len(saved.json()["telegram_channels"]), 2)
+
+        previous = COLLECT_STATE.get(wid)
+        try:
+            with patch("app.server.threading.Thread") as thread_class:
+                response = self.client.post(
+                    f"/api/workflows/{wid}/collect/run",
+                    json={"platform":"telegram","start_date":"1405.08.01","end_date":"1405.08.01","date_system":"jalali"},
+                )
+            self.assertEqual(response.status_code, 200, response.text)
+            thread_class.assert_called_once()
+            thread_class.return_value.start.assert_called_once_with()
+            self.assertEqual(COLLECT_STATE[wid]["status"], "queued")
+        finally:
+            if previous is None:
+                COLLECT_STATE.pop(wid, None)
+            else:
+                COLLECT_STATE[wid] = previous
 
     def test_automatic_extraction_after_collection_is_opt_in_and_persisted(self):
         created=self.client.post("/api/workflows",json={"name":"Manual extraction control","template":"custom"})

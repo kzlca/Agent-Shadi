@@ -33,3 +33,43 @@ dist/
 Thumbs.db
 .vscode/
 .idea/
+
+# Local backups and temporary patch snapshots
+.agent-shadi-backups/
+Agent-Shadi-*-backup*/
+*-backup*/
+
+# Local AI models and weights
+*.gguf
+*.safetensors
+*.onnx
+*.pt
+*.pth
+
+# Remote compute credentials and browser-session exports
+remote_compute_host.json
+remote_compute_client.json
+*.session
+*.cookie
+*.cookies
+*.token
+
+# Manual backups and editor recovery files
+*.bak
+*.backup
+*.orig
+*.rej
+
+# Database journals / sidecars
+*.sqlite-wal
+*.sqlite-shm
+*.sqlite3-wal
+*.sqlite3-shm
+*.db-wal
+*.db-shm
+
+# Private certificates and signing material
+*.pem
+*.key
+*.p12
+*.pfx

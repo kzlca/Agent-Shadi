@@ -1,18 +1,18 @@
-AGENT SHADI 1.8.37 — QUICK START
+AGENT SHADI 1.9.0-beta.1 — QUICK START
 
 WHAT IT DOES
 Agent Shadi is a local-first application for collecting information from browser-based messaging services and other web sources, extracting structured fields, reviewing results, and exporting datasets. Use built-in source workflows or create reusable connectors for other browser-accessible services.
 
 IMPORTANT COLLECTION RULE
-One collection run = one manually selected source page or channel.
-- Select one source or saved connector.
-- Open its browser session.
-- Manually navigate to the page or conversation you want.
-- Set the requested date range and position the history.
-- Start the run and inspect the reported coverage.
-- Use separate runs for separate pages/channels.
+One run selects one collection platform. Telegram and Rubika workflows can contain multiple saved targets for that platform; Shadi processes them sequentially and waits for your manual selection and verification of each intended channel.
+- Select Telegram, Rubika, or one saved web connector for the run.
+- Open the platform browser session.
+- For each Telegram/Rubika target, manually select the intended channel and confirm the active conversation.
+- Set the requested date range and position the history before continuing.
+- Inspect the reported coverage and any per-target warnings.
+- A saved web connector captures the page you manually open and select.
 
-Agent Shadi does not automatically search for channels, open search results, or switch between channels during collection.
+Agent Shadi does not automatically search for channels or switch to another channel. The collector processes configured targets sequentially only after you manually select each one.
 
 START THE APPLICATION
 Linux:   ./run.sh
@@ -49,3 +49,15 @@ Install the dependencies from requirements.txt, install pytest, then run:
     python -m pytest -q
 
 See README.md, CHANGELOG.md, SECURITY.md, and docs/ for further details.
+
+
+PRIVATE WORKSPACE (BETA)
+
+To use a second computer's GPU:
+- On the host, start and test a local OpenAI-compatible model, install the ngrok agent, then open Private Workspace → Server Mode.
+- Create a server passphrase with at least 16 characters, enter the ngrok authtoken, and press Start Hosting. Keep Agent Shadi open.
+- Share the HTTPS address and password only with an authorized client, using a separate trusted channel for the password.
+- On the client, open Private Workspace → Client Mode, enter the address and password, and connect. The client stores a signed access token, not the password.
+- Disconnect to return to local extraction. Changing the host password revokes all issued tokens. Disconnect only removes the saved token from that client computer.
+
+Remote Compute sends the selected message and extraction settings to the host. It does not send the client's database or browser session. The host processes jobs in memory and does not add client messages to its own workflow database. Tunnel providers are part of the transport path; this is not end-to-end encryption against the provider. See the Private Workspace section in README.md for storage, limits, and security details.

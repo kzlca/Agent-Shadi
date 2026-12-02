@@ -58,13 +58,21 @@ def _explicit_total(text: str):
         explicit_unit = explicit_unit or match.group(4) is not None
     return total, explicit_unit, True
 
-def apply_real_estate_guardrails(raw: str, extracted: dict[str, Any]) -> tuple[dict[str, Any], dict[str, str], list[str]]:
+def apply_real_estate_guardrails(raw: str, extracted: dict[str, Any], progress_callback: Any | None = None) -> tuple[dict[str, Any], dict[str, str], list[str]]:
     """Optional locale-specific property-listing rule pack."""
     text = normalize_persian(raw, digits=True)
     price_text = _numtext(raw)
     out = dict(extracted or {})
     prov = {k: ("LLM" if out.get(k) not in (None, "") else "Not found") for k in ["type","address","area","bedrooms","total_price_million","price_per_meter_million"]}
     warnings: list[str] = []
+
+    def report(title: str, message: str, status: str = "passed") -> None:
+        if progress_callback is not None:
+            try:
+                progress_callback({"kind":"condition","title":title,"message":message,"status":status})
+            except Exception:
+                pass
+
     typ = str(out.get("type") or "").strip() or None
     address = str(out.get("address") or "").strip() or None
     area = _num(out.get("area")); bedrooms = _num(out.get("bedrooms"))
@@ -78,10 +86,12 @@ def apply_real_estate_guardrails(raw: str, extracted: dict[str, Any]) -> tuple[d
     elif typ == "آپارتمان":
         if re.search(r"#\s*انبار(?!ی)", text): typ="انبار"; prov["type"]="Regex override"
         elif "#سوله" in text or "#کارگاه" in text: typ="سوله"; prov["type"]="Regex override"
+    report("Property type",f"Selected: {typ}" if typ else "No supported property type found; left empty","passed" if typ else "skipped")
     stop=["شرایط","قیمت","مشارکت","اکازیون","فرصت","سرمایه","دسترسی","فوق‌العاده","لوکس","مترو"]
     structural=["ویلا","آپارتمان","فروش","رهن","اجاره","ساخت","ملک","زمین","کلنگی","طبقه","واحد","خواب"]
     if address and (len(address)>60 or any(x in address for x in stop) or address.count("خیابان")>2 or address.count(",")>2):
         address=None; prov["address"]="Cleared by noise guardrail"
+        report("Address noise check","Removed a noisy or overly broad address candidate","warning")
     if not address:
         for pattern, label in [(r"(?:آدرس[\s:]+|محدوده[\s:]+)([^\n#]+)","Explicit address"),(r"(?:واقع در|محدوده|خیابان)\s+(?!\d+\s*(?:طبقه|واحد|خواب|سال|متری))([آ-ی0-9\s]+(?:شمالی|جنوبی|شرقی|غربی|اصلی)?)","Address phrase"),(r"(?:^|\n)([^\n]*(?:\bخ\s|خیابان|بلوار|میدان|کوچه|لوکیشن)[^\n#]*)","Address line")]:
             m=re.search(pattern,text)
@@ -89,6 +99,7 @@ def apply_real_estate_guardrails(raw: str, extracted: dict[str, Any]) -> tuple[d
                 cand=m.group(1).strip()
                 if len(cand)>2 and not any(x in cand for x in stop+structural):
                     address=cand; prov["address"]=label; break
+    report("Address extraction",f"Address candidate accepted: {address}" if address else "No reliable address candidate; left empty","passed" if address else "skipped")
     if address and prov.get("address", "").startswith(("Explicit","Address")):
         for kw in [" با "," دارای "," نزدیک "," مناسب "," جهت "," واقع "," تک "]:
             if kw in address: address=address.split(kw)[0].strip()
@@ -97,6 +108,9 @@ def apply_real_estate_guardrails(raw: str, extracted: dict[str, Any]) -> tuple[d
     if frontage:
         v=float(frontage.group(1))
         if area != v: area=v; prov["area"]="Frontage guardrail"
+        report("Frontage safeguard",f"Used explicit frontage value {v:g} as area candidate","warning")
+    else:
+        report("Frontage safeguard","No frontage pattern detected","skipped")
     if typ in ["زمین","ویلایی","کلنگی","سوله"]:
         dims=re.search(r"(\d+(?:\.\d+)?)\s*(?:[x×]|در)\s*(\d+(?:\.\d+)?)",text)
         if dims:
@@ -104,16 +118,20 @@ def apply_real_estate_guardrails(raw: str, extracted: dict[str, Any]) -> tuple[d
             if not any(x in context for x in ["سرامیک","کاشی","سنگ","پرسلان","کف"]):
                 product=float(dims.group(1))*float(dims.group(2))
                 if 10 < product < 5000: area=product; prov["area"]="Dimension multiplication"
+                report("Dimension check",f"Dimensions multiply to {product:g} m²","passed" if 10 < product < 5000 else "warning")
     compound=re.search(r"([0-9۰-۹]+(?:\.[0-9۰-۹]+)?)\s*\+\s*([0-9۰-۹]+(?:\.[0-9۰-۹]+)?)",text)
     if compound and not area:
         area=float(compound.group(1).translate(_DIGIT_TRANS))+float(compound.group(2).translate(_DIGIT_TRANS)); prov["area"]="Compound area sum"
+        report("Compound area check",f"Added explicit area components to {area:g} m²")
     if not area:
         m=re.search(r"(?:متراژ\s*(?:بنا|کل)?|بنا|مساحت)[\s:：\-]*(\d+(?:\.\d+)?)",text) or re.search(r"(\d+(?:\.\d+)?)\s*متر(?:ی)?",text)
         if m: area=float(m.group(1)); prov["area"]="Explicit area regex"
+    report("Area check",f"Accepted area: {area:g} m²" if area else "No reliable area value found","passed" if area else "skipped")
     m=re.search(r"(?:متری(?:[ \t]+(?:فقط|حدود|قیمت|فی))?[ \t]*(\d+(?:\.\d+)?(?:/\d+)?)|(\d+(?:\.\d+)?(?:/\d+)?)[ \t]*(?:م|میلیون|toman)[ \t]*متری)(?![ \t]*خواب)",price_text)
     if m:
         ppm=_num(m.group(1) or m.group(2));
         if ppm is not None and ppm < 300: prov["price_per_meter_million"]="Explicit per-metre regex"
+    report("Per-metre price check",f"Detected {ppm:g} million Toman per m²" if ppm is not None else "No explicit per-metre value detected","passed" if ppm is not None else "skipped")
     explicit_total_found=False
     hectare=re.search(r"(?:قیمت\s+(?:اعلامی\s+)?)?هکتاری\s*(\d+(?:[./]\d+)?)\s*(میلیارد|ملیارد|میلیون|ملیون|م)?",price_text)
     if hectare:
@@ -133,6 +151,7 @@ def apply_real_estate_guardrails(raw: str, extracted: dict[str, Any]) -> tuple[d
                 prov["price_per_meter_million"]="Hectare price ÷ 10,000"
     explicit_total, unit_found, total_marker_found=_explicit_total(raw)
     if explicit_total is not None and total_marker_found:
+        report("Explicit total-price check","An explicit total-price marker and amount were found")
         if not unit_found and 0 < explicit_total < 100:
             explicit_total=explicit_total*1000
             prov["total_price_million"]="Explicit total shorthand interpreted as billion"
@@ -180,6 +199,7 @@ def apply_real_estate_guardrails(raw: str, extracted: dict[str, Any]) -> tuple[d
             prov["price_per_meter_million"] = "Shorthand per-metre price"
     if typ in ["زمین","سوله","انبار","تجاری","کشاورزی","باغ"]:
         bedrooms=0; prov["bedrooms"]="Property-type safeguard"
+        report("Bedroom safeguard","Property category does not use a bedroom count; set to 0")
     else:
         matches=re.findall(r"(\d+)[ \t]*(?:خواب|اتاق)",text)
         word_beds={"یک":1,"یه":1,"دو":2,"سه":3,"چهار":4,"پنج":5,"شش":6}
@@ -187,6 +207,7 @@ def apply_real_estate_guardrails(raw: str, extracted: dict[str, Any]) -> tuple[d
         numeric_beds=[int(x) for x in matches]+[word_beds[x] for x in word_matches]
         if numeric_beds:
             bedrooms=max(numeric_beds); prov["bedrooms"]="Explicit bedroom expression"
+        report("Bedroom check",f"Accepted explicit bedroom count: {bedrooms}" if numeric_beds else "No explicit bedroom expression found","passed" if numeric_beds else "skipped")
         if bedrooms and bedrooms>6 and not re.search(str(int(bedrooms))+r"[ \t]*(?:خواب|اتاق)",text):
             bedrooms=None; prov["bedrooms"]="Cleared likely hallucination"
     if total is not None and not unit_found:
@@ -194,6 +215,7 @@ def apply_real_estate_guardrails(raw: str, extracted: dict[str, Any]) -> tuple[d
     if ppm is not None:
         if ppm>=1_000_000: ppm=round(ppm/1_000_000,2)
         elif ppm>1000: ppm=round(ppm/1000,2)
+    report("Price normalization",f"Total: {total if total is not None else 'unknown'} · per m²: {ppm if ppm is not None else 'unknown'} (million Toman)")
     if "متری" in price_text:
         m2=re.search(r"متری\s*(\d+(?:\.\d+)?)(?![ \t]*خواب)",price_text)
         if m2:
@@ -217,6 +239,7 @@ def apply_real_estate_guardrails(raw: str, extracted: dict[str, Any]) -> tuple[d
     elif area_v and total_v is not None and ppm_v is None and calc_area>0:
         derived=total_v/calc_area
         if 0.1<=derived<=max_ppm: ppm=round(derived,2); prov["price_per_meter_million"]="Derived: total ÷ area"
+    report("Price consistency", "Finished unit, magnitude and area/price consistency checks")
     out.update({"type":typ,"address":address,"area":area,"bedrooms":bedrooms,"total_price_million":total,"price_per_meter_million":ppm})
     for k,v in list(out.items()):
         if v == "": out[k]=None
