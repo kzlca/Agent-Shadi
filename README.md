@@ -4,7 +4,7 @@
 
 **A local AI-powered data-preparation workbench that transforms unstructured source material into structured records, validated tables, and ready-to-use Golden Data. Export results in multiple formats, such as XLSX, for search engines, other applications, and further research.**
 
-[![Version](https://img.shields.io/badge/version-1.8.37-5965f2.svg)](VERSION)
+[![Version](https://img.shields.io/badge/version-1.9.0--beta.1-5965f2.svg)](VERSION)
 [![Python](https://img.shields.io/badge/Python-3.10%2B-3776ab.svg?logo=python&logoColor=white)](requirements.txt)
 [![Platforms](https://img.shields.io/badge/platform-Linux%20%7C%20Windows%20%7C%20macOS-555.svg)](#getting-started)
 [![License](https://img.shields.io/badge/license-PolyForm%20Noncommercial-orange.svg)](LICENSE)
@@ -64,7 +64,7 @@ The Universal Web Connector is a connector workbench—not a fixed list of hard-
 
 Each website has its own layout and behaviour, so connectors must be mapped and tested against the actual page. Browser connectors work with browser-accessible web applications; they do not control native desktop applications.
 
-**Collection is operator-directed:** each collection run targets one manually selected channel, conversation, or page. You navigate to the intended location yourself; Shadi does not automatically search for channels or switch between them during a run. Collection can follow the configured direction across the selected date range. For faster processing, you can assist by manually scrolling through the conversation to load additional messages while extraction is running.
+**Collection is operator-directed:** Telegram and Rubika workflows can store multiple targets for their selected platform. A collection run selects one platform and processes its saved targets sequentially. For each target, Shadi opens the platform web app and waits for you to manually select and verify the intended channel; it does not automatically search for channels or switch between them. Saved source-group labels are retained with captured messages. Customer-configurable web connectors capture the page you manually open and select. Collection follows the configured direction across the selected date range. For faster processing, you can assist by manually scrolling through the conversation to load additional messages while extraction is running.
 
 ## The data-preparation toolkit
 
@@ -140,7 +140,7 @@ This is the `llama-server` command I used:
 
 ```bash
 ./llama-server \
-  -m "/run/media/kzlca/Home/AI/models/Qwen3.5-9B-Q6_K.gguf" \
+  -m "/path/to/models/Qwen3.5-9B-Q6_K.gguf" \
   -c 8192 \
   -t 6 \
   -b 32 \
@@ -231,6 +231,38 @@ Keep the terminal window open while using the application. Stop the server with 
 7. Review and correct records, inspect duplicates, then export the dataset.
 
 For a concise walkthrough, see [START_HERE.txt](START_HERE.txt). For product goals and architecture, see [PRODUCT_OVERVIEW.md](PRODUCT_OVERVIEW.md).
+
+## Private Workspace: use another computer's GPU
+
+**Private Workspace is a beta feature.** It connects two Agent Shadi installations: one computer hosts a local model and the other sends selected extraction jobs to it. The host must remain running while clients use its GPU.
+
+### Host computer
+
+1. Install and start an OpenAI-compatible local model server. Keep its API endpoint bound to loopback (for example, `http://127.0.0.1:8180/v1`) and enable/test that model in **Model & Settings**.
+2. Install the official ngrok agent and make sure the `ngrok` command is available on `PATH`. Sign in to ngrok and obtain an authtoken.
+3. Start Agent Shadi, open **Private Workspace → Server Mode**, choose ngrok, set a password/passphrase of at least 16 characters, provide the authtoken when requested, and select one or two concurrent jobs. One job is recommended for GPUs with 8 GB of VRAM.
+4. Press **Start Hosting**. Share the displayed HTTPS address and server password only with people you authorize. Send the password through a separate trusted channel.
+
+The ngrok development address is assigned to the host account, so it normally stays the same when the host restarts. **Cloudflare Quick Tunnel** is also available for temporary testing, but its address is temporary and may change after a restart. Hosting is opt-in and stops when Agent Shadi exits; it is not installed as an operating-system service.
+
+### Client computer
+
+1. Install and start Agent Shadi independently on the client computer.
+2. Open **Private Workspace → Client Mode** and enter the host's HTTPS address and shared password.
+3. Connect. The client stores a signed access token locally; the server password itself is not retained. While connected, extraction requests use the remote host. Disconnect to return to the client's configured local model.
+
+### Data, credentials, and limits
+
+- The client sends the selected source message, its optional date, and an allowlisted extraction configuration (fields, prompt, examples, preprocessing options, split settings, rules, and extraction mode). It does not send the client's database, browser profiles, cookies, collector credentials, channel lists, or source-connector sessions.
+- The public tunnel forwards only a separate extraction API bound to loopback on the host. It does **not** expose the main Agent Shadi web application, its database, filesystem, or terminal.
+- The host keeps queued/running job data, progress events, previews, and the result in process memory. It does not insert client messages into its own workflow database. Completed job state expires from host memory after up to 30 minutes, or earlier if the host process stops. The client application stores its own resulting record in its local workspace.
+- The host stores a salted password hash and a signing secret in `data/remote_compute_host.json`; the ngrok authtoken is also stored there in plaintext. The client bearer token is stored in `data/remote_compute_client.json`. On POSIX, the application requests owner-only directory/file modes; on Windows, access follows inherited filesystem ACLs and must be restricted to the intended user. These files are **not encrypted by Agent Shadi**. Protect the operating-system account, the whole `data/` directory, and any backups.
+- Access tokens expire after 365 days. Changing the host password invalidates all previously issued tokens. Disconnect removes the saved token from that client computer; it does not remotely invalidate a token that someone copied earlier. Rotate the host password to revoke all issued sessions.
+- The worker accepts at most 20 queued/running jobs and supports one or two concurrent jobs. A client job does not require a separate host approval prompt. Only share the address/password with trusted, authorized users.
+- HTTPS protects traffic in transit to the tunnel endpoint, but ngrok or Cloudflare is part of the transport path. This is not provider-blind end-to-end encryption. Do not send information to a host or tunnel provider unless you are authorized to share it.
+- The worker displays application-level HTTP request and payload counters. They are estimates, reset when the host application restarts, and exclude protocol framing and provider accounting. Check the tunnel provider's dashboard for actual usage. As checked on 2026-12-02, ngrok's Free plan lists 20,000 HTTP/S requests and 1 GB of data transfer out per month; quotas and plan terms can change. See [ngrok pricing limits](https://ngrok.com/docs/pricing-limits).
+
+The remote client and real-model host/tunnel flows were tested on one Linux computer using a local Qwen model and synthetic messages. A separate office-to-home computer acceptance test has **not** yet been completed; treat the feature as beta until you test it on your own networks.
 
 ## Boundaries, privacy, and security
 

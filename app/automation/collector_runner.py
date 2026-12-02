@@ -131,6 +131,9 @@ def combine_for_day(config: dict[str, Any], date_value: str, expected_platforms:
             current_raw = OUTPUT_DIR / raw_name
             archived_raw = day_folder / raw_name
             source_records: list[dict[str, Any]] = []
+            source_group_id = str(channel.get("source_group_id") or "").strip() or None
+            source_group_labels = {str(group.get("id")): str(group.get("label") or "").strip() for group in config.get("source_groups", []) if isinstance(group, dict) and group.get("id")}
+            source_group_label = source_group_labels.get(source_group_id) if source_group_id else None
 
             # Prefer explicit per-message JSONL records.  These preserve the
             # exact boundary emitted by the platform collector, even when the
@@ -140,12 +143,18 @@ def combine_for_day(config: dict[str, Any], date_value: str, expected_platforms:
                 # rejected by the legacy real-estate classifier; policy routing
                 # happens later in the application, never during acquisition.
                 if current_all_records.exists() or archived_all_records.exists():
-                    records = _read_jsonl(archived_all_records) + _read_jsonl(current_all_records)
+                    records_with_origin = (
+                        [(record, False) for record in _read_jsonl(archived_all_records)]
+                        + [(record, True) for record in _read_jsonl(current_all_records)]
+                    )
                 else:
-                    records = _read_jsonl(archived_records) + _read_jsonl(current_records)
+                    records_with_origin = (
+                        [(record, False) for record in _read_jsonl(archived_records)]
+                        + [(record, True) for record in _read_jsonl(current_records)]
+                    )
                 day_records: list[dict[str, Any]] = []
                 seen_records: set[str] = set()
-                for record in records:
+                for record, captured_in_current_run in records_with_origin:
                     if not _record_matches_date(record, date_value):
                         continue
                     text = str(record.get("text") or "").strip()
@@ -158,6 +167,14 @@ def combine_for_day(config: dict[str, Any], date_value: str, expected_platforms:
                     normalized_record.setdefault("source", source_name)
                     normalized_record.setdefault("platform", platform)
                     normalized_record.setdefault("channel", username)
+                    # Only stamp the current run's assignment onto newly captured
+                    # sidecar rows. Historical archive rows retain their original
+                    # snapshot (or remain unassigned if they predate this feature).
+                    if captured_in_current_run:
+                        # Stamp even an unassigned value to prevent stale metadata
+                        # in a newly captured row from being carried forward.
+                        normalized_record["source_group_id"] = source_group_id
+                        normalized_record["source_group_label"] = source_group_label
                     normalized_record.setdefault("collector_filter", {"mode":"all", "matched":True, "reason":"Captured without content filtering"})
                     day_records.append(normalized_record)
                 source_records = day_records
@@ -191,6 +208,10 @@ def combine_for_day(config: dict[str, Any], date_value: str, expected_platforms:
                                     "source": source_name,
                                     "platform": platform,
                                     "channel": username,
+                                    # Legacy TXT archives do not preserve per-message
+                                    # capture history, so never guess a group snapshot.
+                                    "source_group_id": None,
+                                    "source_group_label": None,
                                     "legacy_text_import": True,
                                 })
                     if source_records:
@@ -274,7 +295,7 @@ def combine_for_day(config: dict[str, Any], date_value: str, expected_platforms:
 def read_combined_messages(run_dir: Path, detail: dict[str, Any], fallback_date: str):
     """Yield exact collector messages from JSONL; use TXT splitting only for legacy manifests.
 
-    Returns tuples of (text, source, source_ref, posted_at, native collector decision).
+    Returns tuples of (text, source, source_ref, posted_at, native decision, group ID, group label).
     """
     records_rel = detail.get("records_file")
     records_path = run_dir / str(records_rel) if records_rel else None
@@ -293,7 +314,7 @@ def read_combined_messages(run_dir: Path, detail: dict[str, Any], fallback_date:
                 source = str(record.get("source") or "Telegram/Rubika collection")
                 channel = str(record.get("channel") or record.get("username") or "")
                 source_ref = f"{source}:{channel or index}"
-                yield text, source, source_ref, str(record.get("posted_date") or record.get("date_str") or fallback_date), record.get("collector_filter")
+                yield text, source, source_ref, str(record.get("posted_date") or record.get("date_str") or fallback_date), record.get("collector_filter"), record.get("source_group_id"), record.get("source_group_label")
         return
 
     # Backward compatibility for older manifests that only contain TXT output.
@@ -303,7 +324,7 @@ def read_combined_messages(run_dir: Path, detail: dict[str, Any], fallback_date:
         return
     raw = text_path.read_text(encoding="utf-8", errors="replace")
     for index, message in enumerate(segment_messages(raw), 1):
-        yield message, "Telegram/Rubika collection", f"{text_path.name}:{index}", fallback_date, None
+        yield message, "Telegram/Rubika collection", f"{text_path.name}:{index}", fallback_date, None, None, None
 
 
 def _archive_current_range_sources(start_date: str, end_date: str) -> str | None:
@@ -377,8 +398,6 @@ def main():
     config = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
     for platform in ("telegram", "rubika"):
         channels = config.get(f"{platform}_channels", [])
-        if platform == args.platform and channels and len(channels) != 1:
-            raise ValueError(f"A {platform.title()} collection run must contain exactly one configured channel; found {len(channels)}")
         for item in channels:
             if not re.fullmatch(r"[A-Za-z0-9_]{2,64}", str(item.get("username", "")).lstrip("@")):
                 raise ValueError(f"Invalid {platform} channel username in configuration: {item.get('username')!r}")

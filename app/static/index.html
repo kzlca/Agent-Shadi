@@ -2,11 +2,12 @@
 <html lang="en">
 <head>
   <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-  <meta name="theme-color" content="#080b16"><meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#0a111b"><meta name="color-scheme" content="dark">
   <meta name="description" content="Agent Shadi — your intelligent data agent for collecting, understanding and structuring information.">
   <link rel="icon" type="image/svg+xml" href="/static/shadi-icon.svg?v=__APP_VERSION__">
   <title>Agent Shadi — AI Data Agent Studio</title>
   <link rel="stylesheet" href="/static/styles.css?v=__APP_VERSION__">
+  <link rel="stylesheet" href="/static/workbench.css?v=__APP_VERSION__">
 </head>
 <body class="shadi-app">
 <div class="app-shell">
@@ -38,7 +39,8 @@
         <button class="agent-open" data-nav="agent" aria-label="Open Agent Shadi">↗</button>
       </div>
       <div class="nav-label">LOCAL WORKSPACE</div>
-      <div class="local-card shadi-local sidebar-info-item" role="note" aria-label="Private local workspace"><div class="local-icon">⌂</div><div><b>Private workspace</b><small>Stored on this computer</small></div><span class="online-dot"></span></div>
+      <button class="nav-item" data-view="compute"><span class="nav-glyph">⇄</span> Private Workspace</button>
+      <div class="local-card shadi-local sidebar-info-item" role="note" aria-label="Private local workspace"><div class="local-icon">⌂</div><div><b>Stored locally</b><small>Your data stays on this computer</small></div><span class="online-dot"></span></div>
       <button class="nav-item settings-link" data-view="settings" data-nav="settings"><span class="nav-glyph">⚙</span> Model & Settings</button>
     </nav>
     <div class="sidebar-bottom"><div class="version">AGENT SHADI <span>__APP_VERSION__</span></div></div>
@@ -60,6 +62,7 @@
       <section class="view" id="view-export"></section>
       <section class="view" id="view-learning"></section>
       <section class="view" id="view-settings"></section>
+      <section class="view" id="view-compute"></section>
       <section class="view" id="view-agent"></section>
     </div>
     <footer class="footer shadi-footer"><span>Agent Shadi <span class="footer-dot">●</span> Local-first AI data studio</span><span id="footerHint">Collect · Understand · Structure · Improve</span></footer>

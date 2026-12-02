@@ -1,6 +1,6 @@
 # Development and publishing notes
 
-The complete Agent Shadi v1.8.37 source tree is now present in this repository on the `main` branch.
+This document describes how to publish the prepared Agent Shadi 1.9.0-beta.1 source after the release audit, tests, and sensitive-data checks pass. Do not publish from a detached HEAD or with unreviewed working-tree changes.
 
 ## Clone and run
 
@@ -29,4 +29,4 @@ Never publish local `data/`, `config.json`, browser profiles, exports, logs, `.e
 
 The current source distribution uses the PolyForm Noncommercial License 1.0.0. It is source-available, not OSI-approved open source. Commercial use requires separate written permission. See [LICENSE](LICENSE) and [COMMERCIAL-LICENSING.md](COMMERCIAL-LICENSING.md).
 
-The repository history contains an earlier MIT-licensed publication of the v1.8.37 source. Changing the current license does not retroactively cancel rights already granted to recipients of that earlier copy. See the README for the licensing context.
+Copies distributed outside this repository or under different terms may be governed by the license that accompanied those copies. For the source in this repository, the controlling license is the PolyForm Noncommercial License 1.0.0 in [LICENSE](LICENSE). Do not assume a later license change retroactively alters permissions granted with a previous distribution; review the license supplied with the specific copy.

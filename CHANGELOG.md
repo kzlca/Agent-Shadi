@@ -1,5 +1,43 @@
 # Changelog
 
+## 1.9.0-beta.1 — Live AI Review and Private Workspace
+
+### Live AI Review and extraction visibility
+- Stream the visible assistant response from OpenAI-compatible model endpoints into Review Studio while extraction is running.
+- Show preprocessing operations, prompt preparation, the visible output preview, deterministic transformation rules, real-estate guardrail checks, and field-by-field validation events.
+- Exclude provider-private reasoning fields and tagged private reasoning blocks from the displayed/stored public response.
+- Retain a bounded live condition history and keep the latest condition checks visible in the review interface.
+- Improve the Terminal Review Desk's live extraction updates and maintain compatibility with Python 3.11 syntax.
+
+### Private Workspace and remote compute
+- Add opt-in Server Mode and Client Mode. A host can offer its configured local model; a client can use the remote GPU without a separate approval prompt for each extraction.
+- Expose only a dedicated extraction worker bound to loopback, not the host's main Agent Shadi application, database, filesystem, browser profiles, or terminal.
+- Require a server password of at least 16 characters, store a salted PBKDF2-HMAC-SHA256 password digest, issue signed bearer tokens, and revoke all issued tokens when the host password changes. Rate-limit failed logins using the worker connection peer rather than caller-supplied forwarding headers.
+- Support ngrok account-assigned development addresses and Cloudflare Quick Tunnel as a temporary fallback. The ngrok authtoken is stored in the private host data file and passed to the agent through its environment, not the command line.
+- Stream remote progress and visible output over authenticated SSE with 15-second heartbeats, event-cursor reconnection, and request-ID idempotency. Older hosts that do not provide the SSE endpoint retain a legacy polling fallback.
+- Bound SSE reconnection retries with exponential backoff, allow accepted idempotent requests to resume when the host queue is full or stopping, and publish cancellation events when queued jobs are stopped.
+- Repair a missing/weak host token-signing secret only after the configured password is verified, and fail closed rather than signing tokens with an empty key.
+- Keep remote job payloads and results in host process memory, with completed job state expiring after up to 30 minutes. Store the resulting records in the client workspace, not the host workflow database.
+- Limit the worker to 20 queued/running jobs and one or two concurrent model jobs. Hosting is opt-in and ends when the host application exits.
+- Cache successful client health checks for ten minutes, use bounded exponential backoff for failures, and allow manual force-refresh.
+- Display application-level worker request counts, request-body byte counts, and response-payload byte counts. These counters are approximate and are not tunnel-provider billing measurements.
+
+### Workflow, collection, and interface refinements
+- Refresh the dashboard and Workflow Builder, restore the animated Shadi mascot, and provide more space for workflow prompts and extraction instructions.
+- Add or refine starter examples for property, job, and car workflows with populated schema fields and instructions.
+- Add configurable source groups and preserve source-group identity in message/archive imports, including legacy real-estate sale/rental mapping. Support multiple saved Telegram or Rubika targets in one selected-platform run, processed sequentially with manual operator selection and active-channel verification for every target.
+- Add guarded workflow deletion: block deletion during active collection/extraction, delete workflow-owned records transactionally, preserve global settings, retain workflow-scoped collector archives for explicit cleanup, and prevent deletion of the final remaining workflow.
+- Improve live progress summaries and keep detailed technical information available separately.
+- Expand ignore rules for local backups, session state, remote-compute configuration, database sidecars, and local model files; replace developer-specific local model paths in public test fixtures and documentation.
+
+### Verification recorded for this beta
+- Final Stage 4 release-candidate regression suite after the post-review corrections (Python 3.14.7 / pytest 9.2.0): 394 passed, 8 skipped, 5 warnings, 3 subtests. Focused Remote Compute, workflow-deletion, and source-group tests: 37 passed; the workflow/source-group subset independently passed 10 tests.
+- Final review corrections cover paused-run workflow deletion protection, the sequential multi-target collection tool description with manual channel selection/verification, and the Review Desk executable mode.
+- Eight browser tests requiring real Playwright and system Chromium were skipped because that browser runtime was unavailable.
+- Python compilation and frontend JavaScript syntax checks passed; the Stage 4 isolated application smoke test passed.
+- Stage 4 public-ngrok real-model extraction with Qwen3.5-9B-Q6_K passed: 6/6 synthetic fields, 35 SSE progress updates, visible output preview, one streaming POST, and no status polling. The measured 1,586 request-body bytes and 12,895 response-body bytes (14,481 combined) are application-body estimates, not billing measurements.
+- The public tunnel test used a same-computer host/client over the public HTTPS address. Independent office-to-home connectivity from a second physical computer remains unverified; Remote Compute remains beta.
+
 ## 1.8.37
 - Enforced one built-in source and one configured channel per collection run.
 - Centralized the release number in the root `VERSION` file; the sidebar badge, static asset cache keys, diagnostics metadata, and health endpoint now use the same value.

@@ -27,6 +27,9 @@ from app.collectors.web_inspector import WebInspectorManager, web_inspector_mana
 from app.agent_knowledge import retrieve_agent_knowledge
 from app.version import __version__
 from app.automation.collector_runner import read_combined_messages
+from app.remote_compute import (
+    RemoteComputeManager, RemoteComputeError, HostStartBody, ClientConnectBody,
+)
 
 ROOT=Path(os.environ.get("AGENT_SHADI_RESOURCE_DIR") or Path(__file__).resolve().parents[1]).resolve()
 DATA=Path(os.getenv("STRUCTURA_FLOW_DATA", ROOT/"data")).resolve()
@@ -35,6 +38,7 @@ if os.name=="posix":
     os.umask(0o077)
     DATA.chmod(0o700)
 DB_PATH=DATA/"structura_flow.sqlite3"
+REMOTE_COMPUTE=RemoteComputeManager(DATA)
 STATIC=ROOT/"app"/"static"
 COLLECTOR_RUNNER=ROOT/"app"/"automation"/"collector_runner.py"
 MAX_UPLOAD=32*1024*1024
@@ -104,6 +108,7 @@ class CleanupScan(BaseModel):
 class CollectorConfig(BaseModel):
     telegram_channels:list[dict[str,Any]]=Field(default_factory=list)
     rubika_channels:list[dict[str,Any]]=Field(default_factory=list)
+    source_groups:list[dict[str,Any]]|None=None
     filter_mode:str="real_estate"  # legacy compatibility; collection_policy is authoritative
     collection_policy:dict[str,Any]|None=None
     date_system:str="jalali"
@@ -210,8 +215,18 @@ def init_db():
         CREATE TABLE IF NOT EXISTS web_connectors(id TEXT PRIMARY KEY,workflow_id TEXT NOT NULL,name TEXT NOT NULL,url TEXT NOT NULL,description TEXT DEFAULT '',config_json TEXT NOT NULL,version INTEGER DEFAULT 1,created_at TEXT NOT NULL,updated_at TEXT NOT NULL,FOREIGN KEY(workflow_id) REFERENCES workflows(id) ON DELETE CASCADE);
         CREATE INDEX IF NOT EXISTS idx_web_connectors_workflow ON web_connectors(workflow_id,updated_at DESC);
         ''')
+        # Additive migration: historical messages stay unassigned unless their
+        # source-group snapshot was captured explicitly. Never infer old labels
+        # from a channel's current configuration.
+        message_columns={row['name'] for row in c.execute("PRAGMA table_info(messages)").fetchall()}
+        if "source_group_id" not in message_columns:
+            c.execute("ALTER TABLE messages ADD COLUMN source_group_id TEXT")
+        if "source_group_label" not in message_columns:
+            c.execute("ALTER TABLE messages ADD COLUMN source_group_label TEXT")
         if not c.execute("SELECT 1 FROM workflows LIMIT 1").fetchone():
             seed_workflows(c)
+        # Upgrade only pristine default examples. User-edited or used workflows are untouched.
+        migrate_untouched_starter_workflows(c)
         model_row=c.execute("SELECT value_json FROM settings WHERE key='model'").fetchone()
         if not model_row:
             initial={"enabled":False,"allow_rules_only":False,"base_url":"http://127.0.0.1:1234/v1","model":"","api_key":"","input_mode":"raw","temperature":0,"timeout":150,"connection_verified":False,"tested_at":None}
@@ -245,19 +260,287 @@ def init_db():
         # between updating a message and persisting its run state.
         c.execute("UPDATE messages SET status='failed',error=COALESCE(error,'A previous extraction stopped unexpectedly. Retry after configuring the model.') WHERE status='processing'")
 
+# AGENT_SHADI_STARTER_EXAMPLES_V1
+
+def _property_starter_example(fields):
+    """Build an English example whose output keys match the active property schema."""
+    sample = (
+        "Apartment for sale in Tehran, Sadeghiyeh. "
+        "Area: 84 square metres. Bedrooms: 2. "
+        "Total asking price: 6,000 million Toman. "
+        "Price per square metre: 71.43 million Toman."
+    )
+    output = {}
+    for field in fields:
+        if not isinstance(field, dict) or not field.get("name"):
+            continue
+        key = str(field["name"])
+        hint = " ".join(str(field.get(part) or "") for part in ("name", "label", "description")).lower()
+        hint = hint.replace("²", "2").replace("متر مربع", "square metre").replace("متر", "metre")
+        value = None
+        if ("price" in hint or "قیمت" in hint) and any(token in hint for token in ("per", "each", "square metre", "sqm", "m2", "هر متر")):
+            value = 71.43
+        elif ("price" in hint or "قیمت" in hint) and any(token in hint for token in ("total", "asking", "sale", "کل", "معامله")):
+            value = 6000.0
+        elif any(token in hint for token in ("area", "sqm", "m2", "square metre", "مساحت", "زیربنا")):
+            value = 84.0
+        elif any(token in hint for token in ("bedroom", "bedrooms", "room_count", "rooms", "خواب", "اتاق")):
+            value = 2
+        elif any(token in hint for token in ("property_type", "property type", "نوع ملک")):
+            value = "Apartment"
+        elif any(token in hint for token in ("address", "location", "city", "neighbourhood", "neighborhood", "آدرس", "محدوده", "شهر")):
+            value = "Tehran, Sadeghiyeh"
+        elif any(token in hint for token in ("currency", "price_unit", "واحد پول")):
+            value = "Toman"
+        elif any(token in hint for token in ("listing_type", "deal_type", "transaction_type", "sale_or_rent", "نوع معامله")):
+            value = "For sale"
+        elif str(field.get("type") or "string") == "array":
+            value = []
+        output[key] = value
+    return {"input": sample, "output": output}
+
+
+def _legacy_seed_default_config(template):
+    """Exact pre-update starter configs used only to identify pristine demo workflows."""
+    if template == "real_estate_fa":
+        return {"profile": "real_estate_fa", "fields": PERSIAN_REAL_ESTATE_FIELDS, "prompt": REAL_ESTATE_PROMPT, "examples": REAL_ESTATE_EXAMPLES, "preprocessing": {"normalize_digits": True, "remove_urls": False, "remove_phone_numbers": False, "remove_patterns": []}, "split_mode": "blank_lines", "delimiter": "", "rules": [], "review_mode": True, "learn_from_corrections": False, "include_source_date": True, "auto_deduplicate_exact": True, "collector": {"telegram_channels": [], "rubika_channels": [], "filter_mode": "real_estate", "collection_policy": default_collection_policy("real_estate")}}
+    if template == "jobs":
+        return {"profile": "custom", "fields": [{"name": "job_title", "label": "Job title", "type": "string", "required": True, "description": "Position name"}, {"name": "company", "label": "Company", "type": "string", "required": False, "description": "Employer name"}, {"name": "location", "label": "Location", "type": "string", "required": False, "description": "Work location"}, {"name": "salary", "label": "Salary", "type": "string", "required": False, "description": "Salary or compensation"}, {"name": "employment_type", "label": "Employment type", "type": "string", "required": False, "description": "Full-time, part-time, remote, etc."}, {"name": "skills", "label": "Skills", "type": "array", "required": False, "description": "Skills requested"}], "prompt": "Extract job vacancies from the source message. Preserve the original language of job titles and place names. Do not infer salary, employer or requirements that are not present. Return JSON only.", "examples": [], "preprocessing": {"normalize_digits": True, "remove_urls": False, "remove_phone_numbers": False, "remove_patterns": []}, "split_mode": "blank_lines", "delimiter": "", "rules": [], "review_mode": True, "learn_from_corrections": False, "include_source_date": True, "auto_deduplicate_exact": True, "collector": {"telegram_channels": [], "rubika_channels": [], "filter_mode": "all", "collection_policy": default_collection_policy("all")}}
+    if template == "custom":
+        return {"profile": "custom", "fields": [{"name": "name", "label": "Name", "type": "string", "required": False, "description": ""}, {"name": "category", "label": "Category", "type": "string", "required": False, "description": ""}, {"name": "price", "label": "Price", "type": "number", "required": False, "description": ""}, {"name": "location", "label": "Location", "type": "string", "required": False, "description": ""}], "prompt": DEFAULT_GENERIC_PROMPT, "examples": [], "preprocessing": {"normalize_digits": False, "remove_urls": False, "remove_phone_numbers": False, "remove_patterns": []}, "split_mode": "blank_lines", "delimiter": "", "rules": [], "review_mode": True, "learn_from_corrections": False, "include_source_date": True, "auto_deduplicate_exact": True, "collector": {"telegram_channels": [], "rubika_channels": [], "filter_mode": "all", "collection_policy": default_collection_policy("all")}}
+    return None
+
+
+def migrate_untouched_starter_workflows(c):
+    """Upgrade only pristine seed examples. Any edited or used workflow is left alone."""
+    starters = (
+        ("Property listing extraction", "real_estate_fa", "Optional locale-aware property-listing rules with area and price guardrails.", "Property listing extraction", "real_estate_fa", "Example for extracting property details with property-specific price and area checks."),
+        ("Job listings", "jobs", "Example for converting job advertisements into structured records.", "Job listings", "jobs", "Example for turning job advertisements into structured job records."),
+        ("Custom data workflow", "custom", "Start from a clean, reusable extraction schema.", "Car listing extraction", "vehicles", "Example for extracting complete, structured car-sale advertisements."),
+    )
+    tables = ("messages", "records", "runs", "corrections", "quality_actions", "cleanup_sessions", "web_connectors", "collection_suppressions")
+    changed = 0
+    for old_name, old_template, old_description, new_name, new_template, new_description in starters:
+        row = c.execute(
+            "SELECT id,description,template,config_json FROM workflows WHERE name=? AND template=?",
+            (old_name, old_template),
+        ).fetchone()
+        if not row or row["description"] != old_description:
+            continue
+        if loads(row["config_json"], {}) != _legacy_seed_default_config(old_template):
+            continue
+        has_data = False
+        for table in tables:
+            if c.execute(f"SELECT 1 FROM {table} WHERE workflow_id=? LIMIT 1", (row["id"],)).fetchone():
+                has_data = True
+                break
+        if has_data:
+            continue
+        config = default_config(new_template)
+        c.execute(
+            "UPDATE workflows SET name=?,description=?,template=?,config_json=?,updated_at=? WHERE id=?",
+            (new_name, new_description, new_template, dumps(config), now(), row["id"]),
+        )
+        changed += 1
+    return changed
+
 def default_config(template="custom"):
-    if template=="real_estate_fa":
-        return {"profile":"real_estate_fa","fields":PERSIAN_REAL_ESTATE_FIELDS,"prompt":REAL_ESTATE_PROMPT,"examples":REAL_ESTATE_EXAMPLES,"preprocessing":{"normalize_digits":True,"remove_urls":False,"remove_phone_numbers":False,"remove_patterns":[]},"split_mode":"blank_lines","delimiter":"","rules":[],"review_mode":True,"learn_from_corrections":False,"include_source_date":True,"auto_deduplicate_exact":True,"collector":{"telegram_channels":[],"rubika_channels":[],"filter_mode":"real_estate","collection_policy":default_collection_policy("real_estate")}}
-    if template=="jobs":
-        return {"profile":"custom","fields":[{"name":"job_title","label":"Job title","type":"string","required":True,"description":"Position name"},{"name":"company","label":"Company","type":"string","required":False,"description":"Employer name"},{"name":"location","label":"Location","type":"string","required":False,"description":"Work location"},{"name":"salary","label":"Salary","type":"string","required":False,"description":"Salary or compensation"},{"name":"employment_type","label":"Employment type","type":"string","required":False,"description":"Full-time, part-time, remote, etc."},{"name":"skills","label":"Skills","type":"array","required":False,"description":"Skills requested"}],"prompt":"Extract job vacancies from the source message. Preserve the original language of job titles and place names. Do not infer salary, employer or requirements that are not present. Return JSON only.","examples":[],"preprocessing":{"normalize_digits":True,"remove_urls":False,"remove_phone_numbers":False,"remove_patterns":[]},"split_mode":"blank_lines","delimiter":"","rules":[],"review_mode":True,"learn_from_corrections":False,"include_source_date":True,"auto_deduplicate_exact":True,"collector":{"telegram_channels":[],"rubika_channels":[],"filter_mode":"all","collection_policy":default_collection_policy("all")}}
-    if template=="vehicles":
-        return {"profile":"custom","fields":[{"name":"make_model","label":"Make and model","type":"string","required":True,"description":"Vehicle manufacturer and model"},{"name":"year","label":"Model year","type":"integer","required":False,"description":"Manufacturing/model year"},{"name":"mileage_km","label":"Mileage (km)","type":"integer","required":False,"description":"Odometer value"},{"name":"price","label":"Price","type":"number","required":False,"description":"Price as a number in the declared unit"},{"name":"color","label":"Color","type":"string","required":False,"description":"Vehicle color"}],"prompt":"Extract vehicle classified-ad details. Do not confuse vehicle year with posting date. Keep values only when supported by the ad. Return JSON only.","examples":[],"preprocessing":{"normalize_digits":True,"remove_urls":False,"remove_phone_numbers":False,"remove_patterns":[]},"split_mode":"blank_lines","delimiter":"","rules":[],"review_mode":True,"learn_from_corrections":False,"include_source_date":True,"auto_deduplicate_exact":True,"collector":{"telegram_channels":[],"rubika_channels":[],"filter_mode":"all","collection_policy":default_collection_policy("all")}}
-    return {"profile":"custom","fields":[{"name":"name","label":"Name","type":"string","required":False,"description":""},{"name":"category","label":"Category","type":"string","required":False,"description":""},{"name":"price","label":"Price","type":"number","required":False,"description":""},{"name":"location","label":"Location","type":"string","required":False,"description":""}],"prompt":DEFAULT_GENERIC_PROMPT,"examples":[],"preprocessing":{"normalize_digits":False,"remove_urls":False,"remove_phone_numbers":False,"remove_patterns":[]},"split_mode":"blank_lines","delimiter":"","rules":[],"review_mode":True,"learn_from_corrections":False,"include_source_date":True,"auto_deduplicate_exact":True,"collector":{"telegram_channels":[],"rubika_channels":[],"filter_mode":"all","collection_policy":default_collection_policy("all")}}
+    if template == "real_estate_fa":
+        property_fields = [dict(field) for field in PERSIAN_REAL_ESTATE_FIELDS]
+        for field in property_fields:
+            if not str(field.get("description") or "").strip():
+                label = str(field.get("label") or field.get("name") or "field").strip().lower()
+                field["description"] = f"Extract the {label} only when it is clearly stated in the source. Do not guess missing values."
+        property_example = _property_starter_example(property_fields)
+        property_examples = [property_example]
+        property_examples.extend(
+            dict(example) for example in (REAL_ESTATE_EXAMPLES or [])
+            if isinstance(example, dict) and example.get("input")
+        )
+        property_prompt = (
+            "Extract property advertisements from the complete source message. Create one record "
+            "for each distinct property being offered; do not combine separate listings. The source "
+            "may be written in Persian or English. Keep property names and addresses in the language "
+            "used by the source. Use the exact field keys in the schema. Normalize Persian or Arabic "
+            "digits into standard digits for numeric fields. Keep Toman, Rial and other stated units "
+            "clear; do not silently convert currencies or guess an unclear shorthand. Use null for a "
+            "missing or unclear value and an empty array for a missing list. Never invent the area, "
+            "number of rooms, parking, building age, price or contact details. When both total price "
+            "and area are stated, preserve the source values and let the property validation rules "
+            "check their consistency. Return only valid JSON matching the configured schema."
+            "\n\nKeep the built-in locale-specific property guidance below as additional context:\n"
+            + str(REAL_ESTATE_PROMPT or "").strip()
+        )
+        return {
+            "profile": "real_estate_fa",
+            "fields": property_fields,
+            "prompt": property_prompt,
+            "examples": property_examples,
+            "preprocessing": {"normalize_digits": True, "remove_urls": False, "remove_phone_numbers": False, "remove_patterns": []},
+            "split_mode": "blank_lines",
+            "delimiter": "",
+            "rules": [],
+            "review_mode": True,
+            "learn_from_corrections": False,
+            "include_source_date": True,
+            "auto_deduplicate_exact": True,
+            "collector": {"telegram_channels": [], "rubika_channels": [], "filter_mode": "real_estate", "collection_policy": default_collection_policy("real_estate")},
+        }
+    if template == "jobs":
+        fields = [
+            {"name": "job_title", "label": "Job title", "type": "string", "required": True, "description": "The exact position or role being advertised."},
+            {"name": "company", "label": "Company", "type": "string", "required": False, "description": "The employer or organization name."},
+            {"name": "location", "label": "Location", "type": "string", "required": False, "description": "City, country or region named in the post."},
+            {"name": "salary", "label": "Salary", "type": "string", "required": False, "description": "Keep the stated amount, currency, range and pay period together."},
+            {"name": "employment_type", "label": "Employment type", "type": "string", "required": False, "description": "Full-time, part-time, contract, temporary or another stated type."},
+            {"name": "work_arrangement", "label": "Work arrangement", "type": "string", "required": False, "description": "On-site, hybrid or remote, only when stated."},
+            {"name": "experience_level", "label": "Experience level", "type": "string", "required": False, "description": "Junior, mid-level, senior or the level named by the employer."},
+            {"name": "required_experience_years", "label": "Required experience (years)", "type": "integer", "required": False, "description": "Number of years requested by the employer."},
+            {"name": "skills", "label": "Required skills", "type": "array", "required": False, "description": "Tools, technologies and skills listed in the advertisement."},
+            {"name": "education", "label": "Education", "type": "string", "required": False, "description": "Degree, certificate or equivalent experience requested."},
+            {"name": "benefits", "label": "Benefits", "type": "array", "required": False, "description": "Benefits explicitly offered by the employer."},
+            {"name": "application_deadline", "label": "Application deadline", "type": "string", "required": False, "description": "Deadline as written, preferably YYYY-MM-DD when unambiguous."},
+            {"name": "application_contact", "label": "Application contact", "type": "string", "required": False, "description": "Email, URL or application method stated in the post."},
+        ]
+        prompt = (
+            "Extract job vacancies from source messages. Create one record for each distinct job "
+            "opening. Use the exact schema keys and keep job titles, company names and locations "
+            "as written. Copy salary ranges with their currency and pay period; do not calculate or "
+            "guess missing pay. Only fill experience, skills, education, benefits and deadlines when "
+            "the advertisement states them. Use a whole number for required_experience_years only "
+            "when a clear number of years is given. Use null for missing single values and [] for "
+            "missing lists. Do not treat a company description as a job requirement. Do not invent "
+            "an employer, contact or application link. Return only valid JSON matching the schema."
+        )
+        example_input = (
+            "HIRING: Senior Python Developer\n"
+            "Company: Northstar Analytics\n"
+            "Location: Remote, Germany\n"
+            "Type: Full-time\n"
+            "Salary: EUR 65,000-78,000 gross per year\n"
+            "Experience: 4+ years\n"
+            "Skills: Python, FastAPI, PostgreSQL and Docker\n"
+            "Education: Degree or equivalent practical experience\n"
+            "Benefits: 30 days of annual leave and a learning budget\n"
+            "Apply by: 30 September 2026\n"
+            "Apply: jobs@example.com"
+        )
+        example_output = {
+            "job_title": "Senior Python Developer",
+            "company": "Northstar Analytics",
+            "location": "Remote, Germany",
+            "salary": "EUR 65,000-78,000 gross per year",
+            "employment_type": "Full-time",
+            "work_arrangement": "Remote",
+            "experience_level": "Senior",
+            "required_experience_years": 4,
+            "skills": ["Python", "FastAPI", "PostgreSQL", "Docker"],
+            "education": "Degree or equivalent practical experience",
+            "benefits": ["30 days of annual leave", "Learning budget"],
+            "application_deadline": "2026-09-30",
+            "application_contact": "jobs@example.com",
+        }
+        return {
+            "profile": "custom", "fields": fields, "prompt": prompt,
+            "examples": [{"input": example_input, "output": example_output}],
+            "preprocessing": {"normalize_digits": True, "remove_urls": False, "remove_phone_numbers": False, "remove_patterns": []},
+            "split_mode": "blank_lines", "delimiter": "", "rules": [],
+            "review_mode": True, "learn_from_corrections": False,
+            "include_source_date": True, "auto_deduplicate_exact": True,
+            "collector": {"telegram_channels": [], "rubika_channels": [], "filter_mode": "all", "collection_policy": default_collection_policy("all")},
+        }
+    if template == "vehicles":
+        fields = [
+            {"name": "make", "label": "Make", "type": "string", "required": True, "description": "Vehicle manufacturer, such as Toyota or Ford."},
+            {"name": "model", "label": "Model", "type": "string", "required": True, "description": "Vehicle model, such as Corolla or Focus."},
+            {"name": "trim", "label": "Trim", "type": "string", "required": False, "description": "Version or trim name, such as GLi or SE."},
+            {"name": "year", "label": "Model year", "type": "integer", "required": False, "description": "Vehicle model or manufacturing year, not the post date."},
+            {"name": "mileage_km", "label": "Mileage (km)", "type": "integer", "required": False, "description": "Odometer reading in kilometres."},
+            {"name": "price", "label": "Price", "type": "number", "required": False, "description": "Numeric asking price, without changing its currency."},
+            {"name": "currency", "label": "Currency", "type": "string", "required": False, "description": "Currency stated with the asking price."},
+            {"name": "location", "label": "Location", "type": "string", "required": False, "description": "City or area where the vehicle is offered."},
+            {"name": "body_type", "label": "Body type", "type": "string", "required": False, "description": "Sedan, hatchback, SUV, pickup or the stated body style."},
+            {"name": "fuel_type", "label": "Fuel type", "type": "string", "required": False, "description": "Petrol, diesel, hybrid, electric or another stated fuel type."},
+            {"name": "transmission", "label": "Transmission", "type": "string", "required": False, "description": "Manual, automatic or another stated transmission."},
+            {"name": "condition", "label": "Condition", "type": "string", "required": False, "description": "Condition exactly as described by the seller."},
+            {"name": "color", "label": "Color", "type": "string", "required": False, "description": "Exterior color of the vehicle."},
+            {"name": "paint_status", "label": "Paint status", "type": "string", "required": False, "description": "Paint or repaint condition, only when stated."},
+            {"name": "insurance_remaining_months", "label": "Insurance remaining (months)", "type": "integer", "required": False, "description": "Number of insurance months remaining, when stated."},
+            {"name": "owner_count", "label": "Number of owners", "type": "integer", "required": False, "description": "Owner count only when the seller states it clearly."},
+            {"name": "seller_contact", "label": "Seller contact", "type": "string", "required": False, "description": "Contact method or details explicitly included in the listing."},
+        ]
+        prompt = (
+            "Extract used-car advertisements from source messages. Create one record for each "
+            "individual vehicle listing. Use the exact schema keys. Keep the make, model and trim "
+            "separate when possible. The vehicle year is not the message date. Normalize mileage "
+            "to kilometres only when the source unit is clear. Store the asking price as a number "
+            "and put its stated currency in currency; never convert currency or guess a missing unit. "
+            "Only extract paint status, insurance, owner count and seller contact when the source "
+            "clearly states them. Use null for missing single values and [] for missing lists. Do not "
+            "infer accident history, mechanical condition or ownership details. Return only valid JSON "
+            "matching the schema."
+        )
+        example_input = (
+            "Used car for sale: 2019 Toyota Corolla GLi\n"
+            "Mileage: 82,000 km\n"
+            "Price: USD 16,800\n"
+            "Location: Kassel\n"
+            "Body type: Sedan\n"
+            "Fuel: Petrol\n"
+            "Transmission: Automatic\n"
+            "Color: Silver\n"
+            "Condition: Very good\n"
+            "Paint: No repaint\n"
+            "Insurance: 8 months remaining\n"
+            "Owners: 2\n"
+            "Contact: Send a message through this listing."
+        )
+        example_output = {
+            "make": "Toyota", "model": "Corolla", "trim": "GLi", "year": 2019,
+            "mileage_km": 82000, "price": 16800, "currency": "USD", "location": "Kassel",
+            "body_type": "Sedan", "fuel_type": "Petrol", "transmission": "Automatic",
+            "condition": "Very good", "color": "Silver", "paint_status": "No repaint",
+            "insurance_remaining_months": 8, "owner_count": 2,
+            "seller_contact": "Send a message through this listing",
+        }
+        return {
+            "profile": "custom", "fields": fields, "prompt": prompt,
+            "examples": [{"input": example_input, "output": example_output}],
+            "preprocessing": {"normalize_digits": True, "remove_urls": False, "remove_phone_numbers": False, "remove_patterns": []},
+            "split_mode": "blank_lines", "delimiter": "", "rules": [],
+            "review_mode": True, "learn_from_corrections": False,
+            "include_source_date": True, "auto_deduplicate_exact": True,
+            "collector": {"telegram_channels": [], "rubika_channels": [], "filter_mode": "all", "collection_policy": default_collection_policy("all")},
+        }
+    return {
+        "profile": "custom",
+        "fields": [
+            {"name": "name", "label": "Name", "type": "string", "required": False, "description": ""},
+            {"name": "category", "label": "Category", "type": "string", "required": False, "description": ""},
+            {"name": "price", "label": "Price", "type": "number", "required": False, "description": ""},
+            {"name": "location", "label": "Location", "type": "string", "required": False, "description": ""},
+        ],
+        "prompt": DEFAULT_GENERIC_PROMPT,
+        "examples": [],
+        "preprocessing": {"normalize_digits": False, "remove_urls": False, "remove_phone_numbers": False, "remove_patterns": []},
+        "split_mode": "blank_lines", "delimiter": "", "rules": [],
+        "review_mode": True, "learn_from_corrections": False,
+        "include_source_date": True, "auto_deduplicate_exact": True,
+        "collector": {"telegram_channels": [], "rubika_channels": [], "filter_mode": "all", "collection_policy": default_collection_policy("all")},
+    }
 
 def seed_workflows(c):
-    for name,template,desc in [("Property listing extraction","real_estate_fa","Optional locale-aware property-listing rules with area and price guardrails."),("Custom data workflow","custom","Start from a clean, reusable extraction schema."),("Job listings","jobs","Example for converting job advertisements into structured records.")]:
-        wid=uuid.uuid4().hex[:12]
-        c.execute("INSERT INTO workflows VALUES(?,?,?,?,?,?,?)",(wid,name,desc,template,dumps(default_config(template)),now(),now()))
+    starters = [
+        ("Property listing extraction", "real_estate_fa", "Example for extracting property details with property-specific price and area checks."),
+        ("Job listings", "jobs", "Example for turning job advertisements into structured job records."),
+        ("Car listing extraction", "vehicles", "Example for extracting complete, structured car-sale advertisements."),
+    ]
+    for name, template, desc in starters:
+        wid = uuid.uuid4().hex[:12]
+        c.execute(
+            "INSERT INTO workflows VALUES(?,?,?,?,?,?,?)",
+            (wid, name, desc, template, dumps(default_config(template)), now(), now()),
+        )
 
 def get_workflow(wid):
     with conn() as c: row=c.execute("SELECT * FROM workflows WHERE id=?",(wid,)).fetchone()
@@ -290,7 +573,7 @@ def _collection_policy_for_workflow(wid:str):
     return validate_collection_policy(policy)
 
 
-def insert_message_detailed(wid,raw,source="Pasted messages",source_ref="",posted_at=None,collection_decision=None,has_attachment=False,sender="",attachments=None):
+def insert_message_detailed(wid,raw,source="Pasted messages",source_ref="",posted_at=None,collection_decision=None,has_attachment=False,sender="",attachments=None,source_group_id=None,source_group_label=None):
     raw=str(raw or "").strip()
     if not raw: return {"added":False,"status":None,"matched":False,"reason":"Empty message"}
     fp=compact_fingerprint(raw)
@@ -305,7 +588,7 @@ def insert_message_detailed(wid,raw,source="Pasted messages",source_ref="",poste
         if suppressed:
             return {"added":False,"status":"deleted","matched":False,"reason":"Previously deleted; suppressed from future collection imports"}
         try:
-            c.execute("INSERT INTO messages(id,workflow_id,source,source_ref,posted_at,raw_text,processed_text,fingerprint,status,error,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)",(mid,wid,source,source_ref,posted_at,raw,normalize_persian(raw),fp,status,None if accepted else reason,now()))
+            c.execute("INSERT INTO messages(id,workflow_id,source,source_ref,posted_at,raw_text,processed_text,fingerprint,status,error,created_at,source_group_id,source_group_label) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",(mid,wid,source,source_ref,posted_at,raw,normalize_persian(raw),fp,status,None if accepted else reason,now(),str(source_group_id)[:64] if source_group_id else None,str(source_group_label)[:100] if source_group_label else None))
             return {"added":True,"status":status,"matched":accepted,"reason":reason,"id":mid}
         except sqlite3.IntegrityError:
             return {"added":False,"status":status,"matched":accepted,"reason":"Duplicate message"}
@@ -383,6 +666,31 @@ def get_model_settings():
 def set_model_settings(data):
     with conn() as c: c.execute("INSERT INTO settings(key,value_json,updated_at) VALUES('model',?,?) ON CONFLICT(key) DO UPDATE SET value_json=excluded.value_json,updated_at=excluded.updated_at",(dumps(data),now()))
 
+
+def _remote_host_model_check():
+    settings=get_model_settings()
+    if not settings.get("enabled"):
+        return {"ok":False,"message":"Enable and configure an LLM on this hosting computer before offering its GPU."}
+    return _model_runtime_result(settings,force=True)
+
+
+def _remote_host_extract(raw_text,posted_at,workflow_config,progress_callback):
+    # RemoteComputeManager performs the live host-model check before dispatch.
+    # Do not probe a second time for every job; let the actual extraction surface
+    # a model outage that occurs between the check and model request.
+    settings=get_model_settings()
+    return extract_one(raw_text,posted_at,workflow_config,settings,progress_callback=progress_callback)
+
+
+def _extract_with_selected_compute(raw_text,posted_at,workflow_config,settings=None,progress_callback=None):
+    """Use a saved remote worker connection, or preserve the existing local path."""
+    active_settings=settings if settings is not None else get_model_settings()
+    return REMOTE_COMPUTE.extract(
+        lambda: extract_one(raw_text,posted_at,workflow_config,active_settings,progress_callback=progress_callback),
+        raw_text,posted_at,workflow_config,progress_callback=progress_callback,
+        timeout_seconds=int(active_settings.get("timeout",150) or 150),
+    )
+
 def logs_add(run_id,msg):
     with conn() as c:
         row=c.execute("SELECT logs_json FROM runs WHERE id=?",(run_id,)).fetchone()
@@ -426,7 +734,7 @@ def process_batch(run_id,wid,include_processed=False,limit=500):
                 time.sleep(0.35)
             with conn() as c: c.execute("UPDATE messages SET status='processing',error=NULL WHERE id=?",(mid,))
             try:
-                result=extract_one(row["raw_text"],row["posted_at"],config,settings)
+                result=_extract_with_selected_compute(row["raw_text"],row["posted_at"],config,settings)
                 rid=uuid.uuid4().hex[:16]
                 status="needs_review" if config.get("review_mode",True) else "approved"
                 if result["errors"]: status="needs_review"
@@ -462,7 +770,10 @@ def record_item(row,with_raw=True):
     item=dict(row); data=loads(item.pop("data_json"),{}); original=loads(item.pop("original_json"),{}); prov=loads(item.pop("provenance_json"),{}); warnings=loads(item.pop("warnings_json"),[]); errors=loads(item.pop("errors_json"),[]); metadata=loads(item.pop("metadata_json"),{})
     item.update({"data":data,"original_data":original,"provenance":prov,"warnings":warnings,"errors":errors,"metadata":metadata})
     if with_raw:
-        with conn() as c: m=c.execute("SELECT raw_text,posted_at,source,source_ref FROM messages WHERE id=?",(item["message_id"],)).fetchone()
+        with conn() as c: m=c.execute("SELECT raw_text,posted_at,source,source_ref,source_group_id,source_group_label FROM messages WHERE id=?",(item["message_id"],)).fetchone()
+        if m: item.update(dict(m))
+    else:
+        with conn() as c: m=c.execute("SELECT source_group_id,source_group_label FROM messages WHERE id=?",(item["message_id"],)).fetchone()
         if m: item.update(dict(m))
     return item
 
@@ -521,6 +832,11 @@ def startup():
             "UPDATE messages SET status='interrupted',error=COALESCE(NULLIF(error,''),?) WHERE status='processing'",
             ("The application restarted while this message was processing. It is safe to retry.",),
         )
+
+@app.on_event("shutdown")
+def shutdown_remote_compute():
+    # Hosting is an in-app mode, never an operating-system background daemon.
+    REMOTE_COMPUTE.shutdown()
 
 @app.get("/", response_class=HTMLResponse)
 def home():
@@ -688,9 +1004,112 @@ def list_workflows():
 
 @app.post("/api/workflows")
 def create_workflow(payload:WorkflowCreate):
-    wid=uuid.uuid4().hex[:12]; config=default_config(payload.template if payload.template in {"real_estate_fa","jobs","vehicles","custom"} else "custom")
-    with conn() as c: c.execute("INSERT INTO workflows VALUES(?,?,?,?,?,?,?)",(wid,payload.name.strip(),payload.description.strip(),config["profile"],dumps(config),now(),now()))
+    template = payload.template if payload.template in {"real_estate_fa", "jobs", "vehicles", "custom"} else "custom"
+    wid = uuid.uuid4().hex[:12]
+    config = default_config(template)
+    with conn() as c:
+        c.execute(
+            "INSERT INTO workflows VALUES(?,?,?,?,?,?,?)",
+            (wid, payload.name.strip(), payload.description.strip(), template, dumps(config), now(), now()),
+        )
     return get_workflow(wid)
+
+
+@app.delete("/api/workflows/{wid}")
+def delete_workflow(wid: str):
+    """Permanently delete one workflow and its private dataset transactionally."""
+    workflow = get_workflow(wid)
+    connector_ids = []
+    deleted_counts = {}
+
+    # Keep the workflow's collection state stable while checking and deleting.
+    # Stop workflow-specific inspectors before opening the write transaction,
+    # matching the existing single-connector deletion lifecycle.
+    with LOCK:
+        collect_status = COLLECT_STATE.get(wid, {}).get("status")
+        if collect_status in {"queued", "running", "inspector_paused", "operator_paused", "resume_requested"}:
+            raise HTTPException(409, "Collection is active or waiting for operator confirmation. Stop or finish it before deleting this workflow.")
+
+        with conn() as c:
+            if c.execute("SELECT COUNT(*) FROM workflows").fetchone()[0] <= 1:
+                raise HTTPException(409, "The last workflow cannot be deleted. At least one workflow must remain.")
+            connector_ids = [row[0] for row in c.execute(
+                "SELECT id FROM web_connectors WHERE workflow_id=?", (wid,)
+            ).fetchall()]
+        for connector_id in connector_ids:
+            try:
+                web_inspector_manager.stop(connector_id)
+            except Exception as exc:
+                raise HTTPException(503, f"Could not safely stop web connector {connector_id}: {str(exc)[:180]}")
+
+        with conn() as c:
+            c.execute("BEGIN IMMEDIATE")
+            total = c.execute("SELECT COUNT(*) FROM workflows").fetchone()[0]
+            if total <= 1:
+                raise HTTPException(409, "The last workflow cannot be deleted. At least one workflow must remain.")
+
+            current = c.execute("SELECT id FROM workflows WHERE id=?", (wid,)).fetchone()
+            if not current:
+                raise HTTPException(404, "Workflow not found")
+
+            active_run = c.execute(
+                "SELECT 1 FROM runs WHERE workflow_id=? AND status IN ('queued','running','paused') LIMIT 1",
+                (wid,),
+            ).fetchone()
+            if active_run:
+                raise HTTPException(409, "An extraction or collection run is active. Wait for it to finish before deleting this workflow.")
+
+            processing_message = c.execute(
+                "SELECT 1 FROM messages WHERE workflow_id=? AND status='processing' LIMIT 1",
+                (wid,),
+            ).fetchone()
+            if processing_message:
+                raise HTTPException(409, "A message is still being processed. Wait for it to finish before deleting this workflow.")
+
+            current_connectors = {row[0] for row in c.execute(
+                "SELECT id FROM web_connectors WHERE workflow_id=?", (wid,)
+            ).fetchall()}
+            if current_connectors != set(connector_ids):
+                raise HTTPException(409, "The workflow's web connectors changed during deletion. Refresh and try again.")
+
+            # Snapshot counts for a transparent API response.
+            child_tables = (
+                "corrections", "quality_actions", "cleanup_sessions",
+                "collection_suppressions", "runs", "records", "messages",
+                "web_connectors",
+            )
+            for table in child_tables:
+                deleted_counts[table] = c.execute(
+                    f"SELECT COUNT(*) FROM {table} WHERE workflow_id=?", (wid,)
+                ).fetchone()[0]
+
+            # Remove dependent rows before the messages/workflow they reference.
+            delete_order = (
+                "corrections", "quality_actions", "cleanup_sessions",
+                "collection_suppressions", "runs", "records", "messages",
+                "web_connectors",
+            )
+            for table in delete_order:
+                c.execute(f"DELETE FROM {table} WHERE workflow_id=?", (wid,))
+
+            removed = c.execute("DELETE FROM workflows WHERE id=?", (wid,))
+            if removed.rowcount != 1:
+                raise HTTPException(409, "The workflow changed while deletion was being prepared. Refresh and try again.")
+
+    # Persistent browser profiles and login data are deliberately untouched.
+    with LOCK:
+        COLLECT_STATE.pop(wid, None)
+        RUN_STATE.pop(wid, None)
+        for key in list(LIVE_EXTRACTION_STATE):
+            if key[0] == wid:
+                LIVE_EXTRACTION_STATE.pop(key, None)
+
+    return {
+        "ok": True,
+        "deleted": wid,
+        "name": workflow["name"],
+        "deleted_counts": deleted_counts,
+    }
 
 @app.get("/api/workflows/{wid}")
 def get_workflow_route(wid:str):
@@ -844,26 +1263,30 @@ def process_workflow(wid:str,payload:ProcessBody):
     if review_path == "live" and not payload.explicit_batch:
         raise HTTPException(409,"This workflow is set to Live AI · one by one. Use the explicit Process all queued messages action to run a one-time batch, or keep processing one selected message at a time in Live AI.")
     settings=get_model_settings()
-    if settings.get("enabled"):
+    if REMOTE_COMPUTE.client_connected():
+        remote_health=REMOTE_COMPUTE.client_health()
+        if not remote_health.get("online"):
+            raise HTTPException(503,"Remote extraction is selected, but the connected server is not ready: "+str(remote_health.get("message") or "Reconnect to the remote server."))
+    elif settings.get("enabled"):
         base=str(settings.get("base_url") or "").strip().rstrip("/")
         model=str(settings.get("model") or "").strip()
         if not base or not model or model.lower() in {"local-model", "your-model-name"}:
-            raise HTTPException(400,"Extraction was not started: the LLM is not configured. Open Model & Settings, enter your API URL and actual model name, save, then click Test connection.")
+            raise HTTPException(400,"Extraction was not started: the LLM is not configured. Connect a Remote Compute server or configure a local model in Model & Settings.")
         if not settings.get("connection_verified"):
-            raise HTTPException(400,"Extraction was not started: the model connection has not been tested successfully. Open Model & Settings and click Test connection first.")
+            raise HTTPException(400,"Extraction was not started: the local model connection has not been tested successfully. Test it in Model & Settings or connect a Remote Compute server.")
         try:
             available=_probe_model_endpoint(settings, timeout=6)
             if not _configured_model_is_available(model,available):
                 settings["connection_verified"]=False; settings["tested_at"]=None; set_model_settings(settings); _reset_model_status_cache()
-                raise HTTPException(503,"Extraction was not started because the configured model is not currently listed by the model server. Load it and select the exact model identifier. No messages were changed.")
+                raise HTTPException(503,"Extraction was not started because the configured model is not currently listed. No messages were changed.")
             settings["connection_verified"]=True; settings["tested_at"]=now(); set_model_settings(settings); _reset_model_status_cache()
         except HTTPException:
             raise
-        except Exception as exc:
+        except Exception:
             settings["connection_verified"]=False; settings["tested_at"]=None; set_model_settings(settings); _reset_model_status_cache()
-            raise HTTPException(503,"Extraction was not started because the model is unreachable. Start/load the model server and retry. No messages were changed.")
+            raise HTTPException(503,"Extraction was not started because the local model is unreachable. Start/load the model server and retry.")
     elif not settings.get("allow_rules_only",False):
-        raise HTTPException(400,"Extraction was not started because no LLM is configured. Open Model & Settings, enable LLM extraction, enter your API URL and model name, Save, then Test connection. If you intentionally want basic deterministic rules only, explicitly enable 'Allow rules-only extraction' there.")
+        raise HTTPException(400,"Extraction was not started: no LLM is configured. Connect a Remote Compute server or explicitly enable rules-only extraction.")
     with conn() as c:
         active=c.execute("SELECT id FROM runs WHERE workflow_id=? AND status IN ('queued','running','paused') AND kind IN ('extraction','explicit batch extraction') ORDER BY rowid DESC LIMIT 1",(wid,)).fetchone()
         if active:
@@ -951,9 +1374,13 @@ def extract_live_review_message(wid:str,mid:str):
             raise HTTPException(409,f"This message cannot be extracted from status '{row['status']}'. Refresh the live queue.")
     _live_progress_update(wid,mid,"checking_model","Checking the configured model connection…",5)
     settings=get_model_settings()
-    runtime=_model_runtime_result(settings,force=True)
+    if REMOTE_COMPUTE.client_connected():
+        remote_health=REMOTE_COMPUTE.client_health()
+        runtime={"ok":bool(remote_health.get("online")),"message":remote_health.get("message",""),"model":"Remote GPU"}
+    else:
+        runtime=_model_runtime_result(settings,force=True)
     if not runtime.get("ok"):
-        message=f"Live AI review requires an online configured LLM. {runtime.get('message','')}"
+        message=f"Live AI review requires an available local or remote model. {runtime.get('message','')}"
         _live_progress_update(wid,mid,"failed",message,100,"failed")
         raise HTTPException(503,message)
     with conn() as c:
@@ -966,27 +1393,26 @@ def extract_live_review_message(wid:str,mid:str):
     run_id=create_run(wid,"live review extraction",1)
     with conn() as c:
         c.execute("UPDATE runs SET status=CASE WHEN status='queued' THEN 'running' ELSE status END,started_at=? WHERE id=?",(now(),run_id))
-    logs_add(run_id,f"Live review: sending one selected message ({mid}) to {runtime.get('model') or settings.get('model')}.")
+    logs_add(run_id,f"Live review: sending one selected message ({mid}) to {runtime.get('model') or settings.get('model') or 'remote compute'}.")
     try:
-        _live_progress_update(wid,mid,"waiting_for_model","Message sent to the configured model. Waiting for its response…",35)
+        _live_progress_update(wid,mid,"waiting_for_model","The request is ready. Waiting for the configured local model to begin responding…",20)
         def report_extraction(update):
             _live_progress_update(
                 wid,mid,str(update.get("phase") or "processing"),str(update.get("message") or "Working…"),
                 int(update.get("percent",35) or 35),event=update.get("event"),preview=update.get("preview"),
             )
-        result=extract_one(raw_text,posted_at,workflow["config"],settings,progress_callback=report_extraction)
-        _live_progress_update(wid,mid,"validating","Model response received. Validating fields and applying workflow rules…",78)
+        result=_extract_with_selected_compute(raw_text,posted_at,workflow["config"],settings,progress_callback=report_extraction)
         rid=uuid.uuid4().hex[:16]
-        _live_progress_update(wid,mid,"saving","Extraction validated. Saving the result to Review Studio…",92)
+        _live_progress_update(wid,mid,"saving","Validation is complete. Persisting the reviewable result…",99)
         with conn() as c:
             c.execute("INSERT INTO records(id,workflow_id,message_id,data_json,original_json,provenance_json,warnings_json,errors_json,confidence,status,engine,metadata_json,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(message_id) DO UPDATE SET data_json=excluded.data_json,original_json=excluded.original_json,provenance_json=excluded.provenance_json,warnings_json=excluded.warnings_json,errors_json=excluded.errors_json,confidence=excluded.confidence,status='needs_review',engine=excluded.engine,metadata_json=excluded.metadata_json,updated_at=excluded.updated_at",(rid,wid,mid,dumps(result["data"]),dumps(result["data"]),dumps(result["provenance"]),dumps(result["warnings"]),dumps(result["errors"]),result["confidence"],"needs_review",result["engine"],dumps(result["metadata"]),now(),now()))
             c.execute("UPDATE messages SET status='processed',error=NULL WHERE id=? AND workflow_id=?",(mid,wid))
-            record_row=c.execute("SELECT r.*,m.raw_text,m.posted_at,m.source,m.source_ref FROM records r JOIN messages m ON m.id=r.message_id WHERE r.message_id=? AND r.workflow_id=?",(mid,wid)).fetchone()
+            record_row=c.execute("SELECT r.*,m.raw_text,m.posted_at,m.source,m.source_ref,m.source_group_id,m.source_group_label FROM records r JOIN messages m ON m.id=r.message_id WHERE r.message_id=? AND r.workflow_id=?",(mid,wid)).fetchone()
             c.execute("UPDATE runs SET status='completed',processed=1,failed=0,finished_at=? WHERE id=?",(now(),run_id))
         logs_add(run_id,"Live extraction completed. Record is waiting for explicit human approval or rejection.")
         _live_progress_update(wid,mid,"completed","Done. The extracted record is ready for your review.",100,"completed")
         record=record_item(record_row,False)
-        record.update({"raw_text":raw_text,"posted_at":posted_at,"source":row["source"],"source_ref":row["source_ref"]})
+        record.update({"raw_text":raw_text,"posted_at":posted_at,"source":row["source"],"source_ref":row["source_ref"],"source_group_id":row["source_group_id"],"source_group_label":row["source_group_label"]})
         return {"ok":True,"run_id":run_id,"message_id":mid,"record":record,"message":"One message extracted. Review the result before continuing."}
     except Exception as exc:
         _live_progress_update(wid,mid,"failed",f"Extraction failed: {str(exc)[:400]}",100,"failed")
@@ -1292,6 +1718,60 @@ def control_run(rid:str,action:str):
     logs_add(rid,{"pause":"Pause requested; current message will finish first.","resume":"Run resumed.","cancel":"Cancellation requested; current message will finish first."}[action])
     return {"ok":True,"run_id":rid,"status":{"pause":"paused","resume":"running","cancel":"cancelled"}[action],"message":f"Run {action} requested."}
 
+class ComputePasswordChange(BaseModel):
+    current_password:str=Field(min_length=1,max_length=256)
+    new_password:str=Field(min_length=16,max_length=256)
+
+
+@app.get("/api/compute/status")
+def remote_compute_status(force: bool = False):
+    result=REMOTE_COMPUTE.status()
+    result["client_health"]=REMOTE_COMPUTE.client_health(force=force)
+    return result
+
+
+@app.post("/api/compute/host/start")
+def remote_compute_host_start(payload:HostStartBody):
+    try:
+        return REMOTE_COMPUTE.start_host(
+            payload.password,model_check=_remote_host_model_check,
+            extractor=_remote_host_extract,max_concurrent_jobs=payload.max_concurrent_jobs,
+            tunnel_provider=payload.tunnel_provider,
+            ngrok_authtoken=payload.ngrok_authtoken,
+        )
+    except RemoteComputeError as exc:
+        raise HTTPException(400,str(exc))
+    except Exception as exc:
+        raise HTTPException(500,f"Could not start Remote Compute hosting: {str(exc)[:500]}")
+
+
+@app.post("/api/compute/host/stop")
+def remote_compute_host_stop():
+    return REMOTE_COMPUTE.stop_host()
+
+
+@app.post("/api/compute/host/password")
+def remote_compute_host_password(payload:ComputePasswordChange):
+    try:
+        REMOTE_COMPUTE.change_password(payload.current_password,payload.new_password)
+        return {"ok":True,"message":"Server password changed. Existing remote access tokens have been revoked."}
+    except RemoteComputeError as exc:
+        raise HTTPException(400,str(exc))
+
+
+@app.post("/api/compute/client/connect")
+def remote_compute_client_connect(payload:ClientConnectBody):
+    try:
+        return REMOTE_COMPUTE.connect_client(payload.address,payload.password)
+    except RemoteComputeError as exc:
+        raise HTTPException(400,str(exc))
+
+
+@app.post("/api/compute/client/disconnect")
+def remote_compute_client_disconnect():
+    return {"ok":True,**REMOTE_COMPUTE.disconnect_client()}
+
+
 @app.get("/api/settings/model")
 def model_settings_route():
     s=get_model_settings()
@@ -1494,9 +1974,9 @@ def suggest_workflow_design(wid: str, payload: WorkflowDesignRequest):
 @app.post("/api/workflows/{wid}/prompt/test")
 def test_prompt(wid:str,payload:PasteBody):
     wf=get_workflow(wid); cfg=wf["config"]; s=get_model_settings()
-    if not s.get("enabled",True): raise HTTPException(400,"Enable the LLM connection in Settings before testing the prompt")
+    if not s.get("enabled",True) and not REMOTE_COMPUTE.client_connected(): raise HTTPException(400,"Enable a local LLM or connect a Remote Compute server before testing the prompt")
     try:
-        result=extract_one(payload.text,payload.posted_at,cfg,s)
+        result=_extract_with_selected_compute(payload.text,payload.posted_at,cfg,s)
         return result
     except Exception as exc: raise HTTPException(400,str(exc))
 
@@ -2242,9 +2722,120 @@ def capture_web_connector_messages(cid: str, payload: WebCaptureRequest):
         "sample":[{"text":x.get("raw_text","" )[:200],"sender":x.get("sender",""),"timestamp":x.get("posted_at"),"attachments":x.get("attachments",[])} for x in result.get("items",[])[:5]]
     }
 
-# ---------------- Telegram / Rubika channels ----------------
-def _validate_channels(platform,channels):
+# ---------------- Telegram / Rubika channels and workflow source groups ----------------
+def _validate_source_groups(groups):
+    if not isinstance(groups, list) or len(groups) > 100:
+        raise ValueError("Source groups must be a list with at most 100 entries")
+    cleaned=[]; ids=set(); labels=set()
+    for ix,item in enumerate(groups,1):
+        if not isinstance(item,dict):
+            raise ValueError(f"Source group #{ix} must be an object")
+        label=str(item.get("label") or "").strip()
+        group_id=str(item.get("id") or "").strip()
+        if not label:
+            raise ValueError(f"Source group #{ix} needs a non-empty label")
+        if len(label)>80:
+            raise ValueError(f"Source group #{ix} label must be 80 characters or fewer")
+        if not group_id:
+            group_id="sg_"+uuid.uuid4().hex[:12]
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}",group_id):
+            raise ValueError(f"Source group #{ix} has an invalid ID")
+        label_key=label.casefold()
+        if group_id.casefold() in ids:
+            raise ValueError(f"Duplicate source group ID: {group_id}")
+        if label_key in labels:
+            raise ValueError(f"Duplicate source group label: {label}")
+        ids.add(group_id.casefold()); labels.add(label_key)
+        cleaned.append({"id":group_id,"label":label})
+    return cleaned
+
+
+def _legacy_real_estate_group(channel):
+    value=str(channel.get("deal_type") or channel.get("category") or "sale").strip().lower()
+    return "legacy-rental" if value in {"rent","rental","estijari","rahn","اجاره","استیجاری","رهن","رهن و اجاره"} else "legacy-sale"
+
+
+def _collector_config_for_response(wf):
+    """Return a compatibility view without persisting or guessing generic labels."""
+    stored_collector=wf["config"].get("collector") or {}
+    collector=copy.deepcopy(stored_collector)
+    collector.setdefault("telegram_channels",[]); collector.setdefault("rubika_channels",[])
+    is_real_estate=(wf.get("template")=="real_estate_fa" or wf["config"].get("profile")=="real_estate_fa")
+    legacy_source_config="source_groups" not in stored_collector
+    if legacy_source_config:
+        if is_real_estate:
+            collector["source_groups"]=[{"id":"legacy-sale","label":"Sale"},{"id":"legacy-rental","label":"Rental"}]
+            for platform in ("telegram","rubika"):
+                for channel in collector.get(f"{platform}_channels",[]):
+                    channel.setdefault("source_group_id",_legacy_real_estate_group(channel))
+        else:
+            collector["source_groups"]=[]
+            # Older versions defaulted every target's deal_type to "sale".
+            # That was an implementation default, not user intent, in generic
+            # workflows; expose it as unassigned during the compatibility view.
+            for platform in ("telegram","rubika"):
+                for channel in collector.get(f"{platform}_channels",[]):
+                    channel["source_group_id"]=None
+                    channel["deal_type"]=None
+    else:
+        collector["source_groups"]=_validate_source_groups(collector.get("source_groups") or [])
+    valid_ids={group["id"] for group in collector["source_groups"]}
+    for platform in ("telegram","rubika"):
+        for channel in collector.get(f"{platform}_channels",[]):
+            group_id=channel.get("source_group_id")
+            if group_id not in valid_ids:
+                channel["source_group_id"]=_legacy_real_estate_group(channel) if is_real_estate and legacy_source_config else None
+            if not is_real_estate:
+                # Generic workflows do not use the historical Sale/Rental switch.
+                channel["deal_type"]=None
+    if is_real_estate and not any(g["id"]=="legacy-sale" for g in collector["source_groups"]):
+        collector["source_groups"].append({"id":"legacy-sale","label":"Sale"})
+    if is_real_estate and not any(g["id"]=="legacy-rental" for g in collector["source_groups"]):
+        collector["source_groups"].append({"id":"legacy-rental","label":"Rental"})
+    if not collector.get("collection_policy"):
+        legacy=collector.get("filter_mode") or ("real_estate" if is_real_estate else "all")
+        collector["collection_policy"]=default_collection_policy(legacy if legacy in {"real_estate","all"} else "all")
+    collector.setdefault("date_system","jalali"); collector.setdefault("custom_date_format","")
+    collector.setdefault("auto_process",False)
+    return collector
+
+
+def _inherit_existing_target_defaults(incoming,existing,*,preserve_group=True):
+    """Keep legacy target metadata when an older client omits the newer fields."""
+    previous={str(item.get("username") or "").strip().lstrip("@").casefold():item for item in (existing or []) if isinstance(item,dict)}
+    merged=[]
+    for item in (incoming or []):
+        if not isinstance(item,dict):
+            merged.append(item); continue
+        value=dict(item)
+        username=str(value.get("username") or "").strip().lstrip("@").casefold()
+        old=previous.get(username,{})
+        if "deal_type" not in value and old.get("deal_type"):
+            value["deal_type"]=old["deal_type"]
+        if preserve_group and "source_group_id" not in value and old.get("source_group_id"):
+            value["source_group_id"]=old["source_group_id"]
+        merged.append(value)
+    return merged
+
+
+def _legacy_deal_type_from_source_group(channel,source_groups,is_real_estate):
+    """Bridge Sale/Rental groups to the legacy archive split only in property workflows."""
+    if not is_real_estate or not channel.get("source_group_id"):
+        return channel
+    group=next((item for item in source_groups if item.get("id")==channel.get("source_group_id")),None)
+    label=str((group or {}).get("label") or "").strip().casefold()
+    rental={"rent","rental","rentals","for rent","lease","leasing","اجاره","استیجاری","رهن","رهن و اجاره"}
+    sale={"sale","sales","for sale","فروش","فروشی"}
+    if label in rental:
+        channel["deal_type"]="rent"
+    elif label in sale:
+        channel["deal_type"]="sale"
+    return channel
+
+
+def _validate_channels(platform,channels,source_groups=None):
     if not isinstance(channels,list) or len(channels)>100: raise ValueError(f"{platform} channels must be a list with at most 100 entries")
+    valid_group_ids={str(group.get("id")) for group in (source_groups or [])}
     cleaned=[]
     for ix,item in enumerate(channels,1):
         if not isinstance(item,dict): raise ValueError(f"Channel #{ix} must be an object")
@@ -2256,28 +2847,38 @@ def _validate_channels(platform,channels):
         if not url: url=f"https://web.telegram.org/k/#@{username}" if platform=="telegram" else f"https://web.rubika.ir/#@{username}"
         parsed=urlparse(url); allowed={"telegram":{"web.telegram.org","t.me"},"rubika":{"web.rubika.ir","rubika.ir"}}[platform]
         if parsed.scheme!="https" or (parsed.hostname or "").lower() not in allowed or parsed.username or parsed.password: raise ValueError(f"Channel #{ix} must use an official HTTPS {platform} URL")
-        cleaned.append({"username":username,"url":url,"search_name":str(item.get("search_name") or item.get("name") or username)[:160],"deal_type":str(item.get("deal_type") or "sale")})
+        group_id=str(item.get("source_group_id") or "").strip() or None
+        if group_id and group_id not in valid_group_ids:
+            raise ValueError(f"Channel #{ix} references an unknown source group. Save the group definition first.")
+        legacy_deal_type=str(item.get("deal_type") or "").strip().lower() or None
+        cleaned.append({"username":username,"url":url,"search_name":str(item.get("search_name") or item.get("name") or username)[:160],"deal_type":legacy_deal_type,"source_group_id":group_id})
     if len({x["username"].lower() for x in cleaned})!=len(cleaned): raise ValueError(f"Duplicate {platform} usernames")
     return cleaned
 
 @app.get("/api/workflows/{wid}/collector")
 def get_collector_config(wid:str):
     wf=get_workflow(wid)
-    collector=wf["config"].get("collector",{})
-    if not collector.get("collection_policy"):
-        legacy=collector.get("filter_mode") or ("real_estate" if wf.get("template")=="real_estate_fa" else "all")
-        collector["collection_policy"]=default_collection_policy(legacy if legacy in {"real_estate","all"} else "all")
-    collector.setdefault("telegram_channels",[]); collector.setdefault("rubika_channels",[])
-    collector.setdefault("date_system","jalali"); collector.setdefault("custom_date_format","")
-    collector.setdefault("auto_process",False)
-    return collector
+    return _collector_config_for_response(wf)
+
 @app.put("/api/workflows/{wid}/collector")
 def save_collector_config(wid:str,payload:CollectorConfig):
     wf=get_workflow(wid); cfg=wf["config"]
     try:
         legacy=payload.filter_mode if payload.filter_mode in {"all","real_estate"} else "all"
         policy=validate_collection_policy(payload.collection_policy if payload.collection_policy is not None else default_collection_policy(legacy))
-        cfg["collector"]={"telegram_channels":_validate_channels("telegram",payload.telegram_channels),"rubika_channels":_validate_channels("rubika",payload.rubika_channels),"filter_mode":policy["mode"] if policy["mode"] in {"all","real_estate"} else "all","collection_policy":policy,"date_system":payload.date_system if payload.date_system in {"jalali","gregorian","auto","custom"} else "jalali","custom_date_format":str(payload.custom_date_format or "")[:80],"auto_process":bool(payload.auto_process)}
+        existing=_collector_config_for_response(wf)
+        source_groups=_validate_source_groups(payload.source_groups if payload.source_groups is not None else existing.get("source_groups",[]))
+        is_real_estate=(wf.get("template")=="real_estate_fa" or cfg.get("profile")=="real_estate_fa")
+        telegram_input=_inherit_existing_target_defaults(payload.telegram_channels,existing.get("telegram_channels",[]),preserve_group=payload.source_groups is None)
+        rubika_input=_inherit_existing_target_defaults(payload.rubika_channels,existing.get("rubika_channels",[]),preserve_group=payload.source_groups is None)
+        telegram_clean=_validate_channels("telegram",telegram_input,source_groups)
+        rubika_clean=_validate_channels("rubika",rubika_input,source_groups)
+        telegram_clean=[_legacy_deal_type_from_source_group(item,source_groups,is_real_estate) for item in telegram_clean]
+        rubika_clean=[_legacy_deal_type_from_source_group(item,source_groups,is_real_estate) for item in rubika_clean]
+        if not is_real_estate:
+            for channel in telegram_clean + rubika_clean:
+                channel["deal_type"]=None
+        cfg["collector"]={"telegram_channels":telegram_clean,"rubika_channels":rubika_clean,"source_groups":source_groups,"filter_mode":policy["mode"] if policy["mode"] in {"all","real_estate"} else "all","collection_policy":policy,"date_system":payload.date_system if payload.date_system in {"jalali","gregorian","auto","custom"} else "jalali","custom_date_format":str(payload.custom_date_format or "")[:80],"auto_process":bool(payload.auto_process)}
     except ValueError as exc: raise HTTPException(400,str(exc))
     save_workflow_config(wid,cfg); return cfg["collector"]
 
@@ -2354,9 +2955,9 @@ def collector_worker(wid,run_id,opts):
     run_dir=DATA/"collectors"/wid
     run_dir.mkdir(parents=True,exist_ok=True,mode=0o700)
     try:
-        wf=get_workflow(wid); collector=wf["config"].get("collector",{})
+        wf=get_workflow(wid); collector=_collector_config_for_response(wf)
         policy=_collection_policy_for_workflow(wid)
-        cfg={"start_date":opts["start_date"],"end_date":opts["end_date"],"telegram_channels":collector.get("telegram_channels",[]),"rubika_channels":collector.get("rubika_channels",[]),"filter_mode":policy["mode"],"collection_policy":policy,"workflow_profile":wf["config"].get("profile","custom")}
+        cfg={"start_date":opts["start_date"],"end_date":opts["end_date"],"telegram_channels":collector.get("telegram_channels",[]),"rubika_channels":collector.get("rubika_channels",[]),"source_groups":collector.get("source_groups",[]),"filter_mode":policy["mode"],"collection_policy":policy,"workflow_profile":wf["config"].get("profile","custom")}
         (run_dir/"config.json").write_text(dumps(cfg),encoding="utf-8")
         # Built-in classification remains available only as an optional preset.
         # Every collector also writes a complete sidecar, so even rejected
@@ -2422,11 +3023,11 @@ def collector_worker(wid,run_id,opts):
         for day_result in daily_outputs:
             posted_date = day_result.get("date") or opts["end_date"]
             for _, detail in day_result.get("outputs", {}).items():
-                for msg, source_label, source_ref, message_date, native_decision in read_combined_messages(run_dir, detail, posted_date):
+                for msg, source_label, source_ref, message_date, native_decision, source_group_id, source_group_label in read_combined_messages(run_dir, detail, posted_date):
                     if not _collector_source_in_scope(source_label,selected_platforms,completed_sources):
                         continue
                     run_scope_counts[source_label]=run_scope_counts.get(source_label,0)+1
-                    outcome=insert_message_detailed(wid,msg,source_label,source_ref,message_date,collection_decision=native_decision)
+                    outcome=insert_message_detailed(wid,msg,source_label,source_ref,message_date,collection_decision=native_decision,source_group_id=source_group_id,source_group_label=source_group_label)
                     if outcome["added"]:
                         imported += 1
                         queued += outcome["status"]=="queued"
@@ -2489,8 +3090,8 @@ def collect_run(wid:str,payload:CollectRun):
     except Exception as exc: raise HTTPException(400,f"Invalid collection date range: {exc}")
     cfg=wf["config"].get("collector",{})
     selected_channels=cfg.get(f"{payload.platform}_channels") or []
-    if len(selected_channels) != 1:
-        raise HTTPException(400, f"A {payload.platform.title()} run must have exactly one configured channel. Keep one channel in its source list, save settings, then start a separate run for each other channel.")
+    if not selected_channels:
+        raise HTTPException(400, f"No {payload.platform.title()} targets are configured. Add at least one target in Sources & Collection before starting a run.")
     with LOCK:
         state=COLLECT_STATE.get(wid,{})
         if state.get("status") in {"queued","running","inspector_paused","operator_paused","resume_requested"}: raise HTTPException(409,"A collection is already active for this workflow. Continue or inspect the active run first.")
@@ -2594,10 +3195,10 @@ AGENT_TOOL_SCHEMAS = [
     {"type":"function","function":{"name":"inspect_workflow","description":"Inspect the current workflow configuration, dataset counts, model status and saved connector metadata. Set include_prompt=true only when the user asks to inspect the actual prompt or detailed transformation rules; otherwise return compact configuration facts.","parameters":{"type":"object","properties":{"include_prompt":{"type":"boolean"}},"additionalProperties":False}}},
     {"type":"function","function":{"name":"inspect_messages","description":"Read a small sample of real source messages from this workflow to diagnose collection or extraction quality. Source text is sent to the user's configured local/hosted model only when this tool is called. Never inspect more than 3 messages at once.","parameters":{"type":"object","properties":{"status":{"type":"string","enum":["queued","failed","interrupted","processed","filtered","all"]},"limit":{"type":"integer","minimum":1,"maximum":3},"query":{"type":"string","maxLength":120}},"additionalProperties":False}}},
     {"type":"function","function":{"name":"update_workflow","description":"Update non-destructive extraction configuration for the current workflow. Existing source messages and records are not changed. Only provide keys the user asked to adjust or a clearly necessary low-risk correction.","parameters":{"type":"object","properties":{"changes":{"type":"object","properties":{"fields":{"type":"array","items":{"type":"object","properties":{"name":{"type":"string"},"label":{"type":"string"},"type":{"type":"string","enum":["string","integer","number","boolean","date","array","object"]},"required":{"type":"boolean"},"description":{"type":"string"}},"required":["name"],"additionalProperties":True}},"prompt":{"type":"string","maxLength":30000},"examples":{"type":"array"},"rules":{"type":"array"},"preprocessing":{"type":"object"},"extraction_mode":{"type":"string","enum":["ai_only","ai_plus_rules","rules_only"]},"split_mode":{"type":"string","enum":["blank_lines","one_file_one_record","custom_delimiter"]},"delimiter":{"type":"string","maxLength":200},"review_settings":{"type":"object"}},"additionalProperties":False}},"required":["changes"],"additionalProperties":False}}},
-    {"type":"function","function":{"name":"update_collector_settings","description":"Update saved Telegram/Rubika channel configuration, collection policy or automatic-extraction preference. This only saves configuration; it does not open a browser or start collection.","parameters":{"type":"object","properties":{"telegram_channels":{"type":"array"},"rubika_channels":{"type":"array"},"collection_policy":{"type":"object"},"date_system":{"type":"string","enum":["jalali","gregorian","auto","custom"]},"custom_date_format":{"type":"string","maxLength":80},"auto_process":{"type":"boolean"}},"additionalProperties":False}}},
+    {"type":"function","function":{"name":"update_collector_settings","description":"Update saved Telegram/Rubika channel configuration, collection policy or automatic-extraction preference. This only saves configuration; it does not open a browser or start collection.","parameters":{"type":"object","properties":{"telegram_channels":{"type":"array"},"rubika_channels":{"type":"array"},"source_groups":{"type":"array"},"collection_policy":{"type":"object"},"date_system":{"type":"string","enum":["jalali","gregorian","auto","custom"]},"custom_date_format":{"type":"string","maxLength":80},"auto_process":{"type":"boolean"}},"additionalProperties":False}}},
     {"type":"function","function":{"name":"test_extraction","description":"Run a non-persisting extraction test on a supplied sample or one message ID. It returns the actual model result and diagnostics without changing the dataset.","parameters":{"type":"object","properties":{"sample_text":{"type":"string","maxLength":6000},"message_id":{"type":"string","maxLength":64}},"additionalProperties":False}}},
     {"type":"function","function":{"name":"start_extraction","description":"Start a one-time extraction run for queued/failed/interrupted messages. New records remain in Needs Review; this tool never approves, rejects or deletes records. Use only when the user explicitly asks to process messages or when they clearly authorize running extraction.","parameters":{"type":"object","properties":{"limit":{"type":"integer","minimum":1,"maximum":200}},"additionalProperties":False}}},
-    {"type":"function","function":{"name":"start_collection","description":"Start one Telegram or Rubika collection run for a specified date range. Shadi opens the source homepage and waits for the operator to manually select one channel. It never searches for, clicks, opens or switches channels. It then pauses for history positioning and continues through the in-app button. Respects the saved automatic-extraction-after-collection preference unless auto_process is explicitly overridden. Use only when the user explicitly asks to start collection.","parameters":{"type":"object","properties":{"platform":{"type":"string","enum":["telegram","rubika"]},"start_date":{"type":"string","minLength":1,"maxLength":80},"end_date":{"type":"string","minLength":1,"maxLength":80},"date_system":{"type":"string","enum":["jalali","gregorian","auto","custom"]},"auto_process":{"type":"boolean"}},"required":["platform","start_date","end_date"],"additionalProperties":False}}},
+    {"type":"function","function":{"name":"start_collection","description":"Start a collection run for the selected Telegram or Rubika platform and specified date range. The run processes all configured saved targets for that platform sequentially. For each target, Shadi opens the platform web app and waits for the operator to manually select and verify the intended channel; it never searches for channels or automatically clicks, opens or switches between channels. It pauses for history positioning and continues through the in-app button before moving to the next saved target. Respects the saved automatic-extraction-after-collection preference unless auto_process is explicitly overridden. Use only when the user explicitly asks to start collection.","parameters":{"type":"object","properties":{"platform":{"type":"string","enum":["telegram","rubika"]},"start_date":{"type":"string","minLength":1,"maxLength":80},"end_date":{"type":"string","minLength":1,"maxLength":80},"date_system":{"type":"string","enum":["jalali","gregorian","auto","custom"]},"auto_process":{"type":"boolean"}},"required":["platform","start_date","end_date"],"additionalProperties":False}}},
     {"type":"function","function":{"name":"inspect_collection","description":"Inspect and diagnose the live or most recent collector state. Returns structured phase, platform, channel, evidence-based diagnosis, safe next step and recent logs. ALWAYS call this first when the user reports collection stuck, zero messages, wrong channel, failed scrolling or a browser that closed. Do not ask the user to paste logs that are already in the application.","parameters":{"type":"object","properties":{},"additionalProperties":False}}},
     {"type":"function","function":{"name":"inspect_web_connectors","description":"Inspect every saved Universal Web Connector for the current workflow, including direct target URLs, usernames/handles, platform IDs, active identity selectors, editable message/search selectors, navigation and scroll tuning, persistent browser-profile metadata, browser state, selected page element and inbox/record counts.","parameters":{"type":"object","properties":{},"additionalProperties":False}}},
     {"type":"function","function":{"name":"inspect_web_connector","description":"Inspect one saved Universal Web Connector, its stable channel identity settings and live browser inspector state. Use this before changing selectors or starting collection.","parameters":{"type":"object","properties":{"connector_id":{"type":"string","minLength":1,"maxLength":64}},"required":["connector_id"],"additionalProperties":False}}},
@@ -2674,9 +3275,20 @@ def _agent_tool_execute(wid:str, name:str, args:dict[str,Any])->dict[str,Any]:
             save_workflow_config(wid,cfg)
             return {"ok":True,"updated":sorted(changes),"fields":[{"name":f["name"],"label":f["label"],"type":f["type"],"required":f["required"]} for f in cfg.get("fields",[])],"note":"Saved. Existing source messages and extraction records were not modified."}
         if name == "update_collector_settings":
-            wf=get_workflow(wid); cfg=copy.deepcopy(wf.get("config") or {}); current=cfg.get("collector") or {}
-            if "telegram_channels" in args: current["telegram_channels"]=_validate_channels("telegram",args["telegram_channels"])
-            if "rubika_channels" in args: current["rubika_channels"]=_validate_channels("rubika",args["rubika_channels"])
+            wf=get_workflow(wid); cfg=copy.deepcopy(wf.get("config") or {}); current=_collector_config_for_response(wf)
+            if "source_groups" in args: current["source_groups"]=_validate_source_groups(args["source_groups"])
+            if "telegram_channels" in args:
+                tg_input=_inherit_existing_target_defaults(args["telegram_channels"],current.get("telegram_channels",[]),preserve_group="source_groups" not in args)
+                current["telegram_channels"]=_validate_channels("telegram",tg_input,current.get("source_groups",[]))
+            if "rubika_channels" in args:
+                rb_input=_inherit_existing_target_defaults(args["rubika_channels"],current.get("rubika_channels",[]),preserve_group="source_groups" not in args)
+                current["rubika_channels"]=_validate_channels("rubika",rb_input,current.get("source_groups",[]))
+            is_real_estate=(wf.get("template")=="real_estate_fa" or cfg.get("profile")=="real_estate_fa")
+            current["telegram_channels"]=[_legacy_deal_type_from_source_group(item,current.get("source_groups",[]),is_real_estate) for item in current.get("telegram_channels",[])]
+            current["rubika_channels"]=[_legacy_deal_type_from_source_group(item,current.get("source_groups",[]),is_real_estate) for item in current.get("rubika_channels",[])]
+            if not is_real_estate:
+                for channel in current["telegram_channels"] + current["rubika_channels"]:
+                    channel["deal_type"]=None
             if "collection_policy" in args: current["collection_policy"]=validate_collection_policy(args["collection_policy"])
             if "date_system" in args:
                 if args["date_system"] not in {"jalali","gregorian","auto","custom"}: return {"ok":False,"error":"Unsupported date system"}
@@ -2695,9 +3307,13 @@ def _agent_tool_execute(wid:str, name:str, args:dict[str,Any])->dict[str,Any]:
                 raw=str(row["raw_text"] or ""); posted=row["posted_at"]
             else: posted=None
             if not raw.strip(): return {"ok":False,"error":"Provide sample_text or a valid message_id"}
-            settings=get_model_settings(); health=_model_runtime_result(settings,force=True)
-            if not health.get("ok"): return {"ok":False,"error":"Configured LLM is not available","model_status":health.get("message")}
-            result=extract_one(raw,posted,wf["config"],settings)
+            settings=get_model_settings()
+            if REMOTE_COMPUTE.client_connected():
+                health=REMOTE_COMPUTE.client_health()
+            else:
+                health=_model_runtime_result(settings,force=True)
+            if not health.get("online",health.get("ok",False)): return {"ok":False,"error":"Configured local or remote model is not available","model_status":health.get("message")}
+            result=_extract_with_selected_compute(raw,posted,wf["config"],settings)
             return {"ok":True,"persisted":False,"source_length":len(raw),"engine":result.get("engine"),"data":result.get("data"),"warnings":result.get("warnings"),"errors":result.get("errors"),"confidence":result.get("confidence"),"metadata":result.get("metadata")}
         if name == "start_extraction":
             limit=max(1,min(200,int(args.get("limit",50) or 50)))

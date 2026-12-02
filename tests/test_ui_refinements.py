@@ -61,11 +61,19 @@ class UIRefinementTests(unittest.TestCase):
         self.assertIn('async function openSelectedWebCollectionBrowser()', JS)
         self.assertIn('Collect selected date range', JS)
 
-    def test_rubika_manual_selection_and_single_run_guidance_is_visible(self):
-        self.assertIn("One channel per run", JS)
-        self.assertIn("manually navigate to the intended channel", JS)
-        self.assertIn("never searches for, clicks, opens, or switches channels", JS)
-        self.assertIn("separate run", JS)
+    def test_rubika_multi_target_manual_selection_guidance_is_visible(self):
+        # Telegram and Rubika now support multiple saved targets per platform.
+        # The operator manually selects each target; the collector does not
+        # automatically search for or switch to another channel.
+        self.assertIn("Add one row for each Telegram or Rubika target.", JS)
+        self.assertIn(
+            "A collection run processes every saved target on the selected platform, one after another.",
+            JS,
+        )
+        self.assertIn("manually select each intended channel", JS)
+        self.assertIn("it never searches for or switches channels automatically", JS)
+        self.assertIn('id="telegramTargetRows"', JS)
+        self.assertIn('id="rubikaTargetRows"', JS)
         self.assertIn('option value="telegram"', JS)
         self.assertIn('option value="rubika"', JS)
         self.assertNotIn('option value="both"', JS)
@@ -130,11 +138,21 @@ class UIRefinementTests(unittest.TestCase):
 
     def test_live_extraction_progress_polls_without_initial_idle_race_and_recovers_after_refresh(self):
         self.assertIn("function startLiveProgressPolling(messageId)", JS)
-        self.assertIn("r.liveProgressTimer=setInterval(poll,900)", JS)
+        # Polling is scheduled rather than called immediately. Keep the
+        # interval flexible so harmless tuning does not invalidate this test.
+        self.assertRegex(JS, r"r\.liveProgressTimer=setInterval\(poll,\d+\)")
+        self.assertIn("const poll=async()=>", JS)
+        self.assertIn("if(pending)return;pending=true;", JS)
+        self.assertIn(
+            "`/api/workflows/${workflowId()}/review/live/${messageId}/progress`",
+            JS,
+        )
         self.assertIn("if(current&&current.status==='processing')startLiveProgressPolling(current.id)", JS)
         self.assertNotIn("await poll();", JS)
-        self.assertIn("Previous attempt interrupted", JS)
         self.assertIn("progress.status==='idle'?null:progress", JS)
+        self.assertIn("m.status==='interrupted'", JS)
+        self.assertIn("Previous attempt:", JS)
+        self.assertIn("if(p.status==='completed'||p.status==='failed')", JS)
 
     def test_agent_ui_is_an_app_operator_not_read_only(self):
         self.assertIn("APP-AWARE AGENT", JS)
@@ -154,7 +172,8 @@ class UIRefinementTests(unittest.TestCase):
         self.assertIn('setInterval(()=>{if(!document.hidden)checkModelStatus({force:true})},30000)',JS)
         self.assertIn("window.addEventListener('focus'",JS)
         self.assertIn("document.addEventListener('visibilitychange'",JS)
-        self.assertIn("h.status==='online'?'ok'",JS)
+        self.assertIn("['online','remote_online'].includes(h.status)?'ok'",JS)
+        self.assertIn("remote_offline:'Remote GPU unavailable'",JS)
         self.assertIn("status:'offline'",JS)
         self.assertIn('id="refreshModelStatus"',JS)
 
@@ -291,7 +310,8 @@ class UIRefinementTests(unittest.TestCase):
         self.assertNotIn("reviewCommandForm", JS)
         self.assertNotIn('id="reviewCommandInput"', JS)
         tui=(ROOT / "review_tui.py").read_text(encoding="utf-8")
-        self.assertIn('self._put(0, 1, "AGENT SHADI  /  REVIEW DESK"', tui)
+        self.assertIn('header = f"{self.workflow_name}  ·  {mode}', tui)
+        self.assertIn('self._put(1, 1, "NUMBERED QUEUE"', tui)
         self.assertIn('if op in {"a", "approve", "r", "reject", "select", "deselect"}:', tui)
         self.assertIn('if op == "undo": self.undo(); return', tui)
 

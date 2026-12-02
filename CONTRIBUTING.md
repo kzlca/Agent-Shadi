@@ -24,7 +24,7 @@ python -m pytest -q
 - Keep changes focused and explain the problem they solve.
 - Add or update regression tests for behaviour changes.
 - Preserve source provenance and distinguish current-run captures from historical data.
-- Do not introduce automatic channel discovery or channel switching; collection remains one manually selected page per run unless a future design is explicitly reviewed.
+- Do not introduce automatic channel discovery or channel switching. Telegram and Rubika targets are processed sequentially for the selected platform, but the operator manually selects and verifies every active channel; web connectors capture the manually selected page.
 - Never log or transmit browser credentials, cookies, local storage values, or raw source content unless a user-facing feature explicitly requires it and obtains informed consent.
 - Do not claim full date coverage without verifiable boundary evidence.
 - Update `CHANGELOG.md` and relevant documentation for user-visible changes.

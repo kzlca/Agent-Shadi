@@ -1,5 +1,5 @@
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 from review_tui import ReviewDesk
 
@@ -15,6 +15,9 @@ def make_desk(path="processed", auto_advance=True):
     desk.selected = set()
     desk.awaiting_advance = False
     desk.live_record = None
+    desk.live_progress = {}
+    desk.live_task = None
+    desk.live_follow = True
     desk.issue = "all"
     desk.detail_scroll = 0
     desk.extract_scroll = 0
@@ -80,7 +83,12 @@ def test_live_extract_sends_only_the_focused_message():
     result_record = {"id": "r-live-1", "data": {"title": "one"}}
     with patch("review_tui.api", return_value={"record": result_record}) as mocked:
         desk.extract()
-    mocked.assert_called_once_with("POST", "/api/workflows/wf1/review/live/m1/extract")
+        task = desk.live_task
+        task["thread"].join(timeout=2)
+        assert not task["thread"].is_alive()
+        desk._poll_live_extraction()
+    post_calls = [entry for entry in mocked.call_args_list if entry.args[0] == "POST"]
+    assert post_calls == [call("POST", "/api/workflows/wf1/review/live/m1/extract")]
     assert desk.live_record == result_record
 
 
@@ -149,8 +157,13 @@ def test_live_review_automatically_extracts_next_message_after_approval():
     desk.refresh = refresh
     with patch("review_tui.api", side_effect=fake_api):
         desk.approve()
+        task = desk.live_task
+        assert task is not None
+        task["thread"].join(timeout=2)
+        assert not task["thread"].is_alive()
+        desk._poll_live_extraction()
     assert calls[0][1] == "/api/records/record-1/approve"
-    assert calls[1][1].endswith("/m2/extract")
+    assert any(path.endswith("/m2/extract") for _method, path, _payload in calls)
     assert desk.live_record["id"] == "record-2"
 
 
@@ -166,7 +179,13 @@ def test_live_manual_advance_extracts_only_after_operator_continues():
     assert desk.awaiting_advance is True
     with patch("review_tui.api", return_value={"record": {"id": "record-2", "data": {}}}) as mocked:
         desk.move(1)
-    mocked.assert_called_once_with("POST", "/api/workflows/wf1/review/live/m2/extract")
+        task = desk.live_task
+        assert task is not None
+        task["thread"].join(timeout=2)
+        assert not task["thread"].is_alive()
+        desk._poll_live_extraction()
+    post_calls = [entry for entry in mocked.call_args_list if entry.args[0] == "POST"]
+    assert post_calls == [call("POST", "/api/workflows/wf1/review/live/m2/extract")]
     assert desk.live_record["id"] == "record-2"
 
 

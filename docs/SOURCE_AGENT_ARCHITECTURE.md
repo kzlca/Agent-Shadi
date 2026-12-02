@@ -6,9 +6,9 @@ Agent Shadi treats a browser page, file, or other authorized input as a **source
 
 This separation allows the same processing and review pipeline to work across messaging applications, communities, portals, dashboards, and other browser-accessible services.
 
-## Current collection policy (1.8.37)
+## Current collection policy
 
-**One collection run = one manually selected source page or channel.**
+**One collection run selects one platform.** Telegram and Rubika runs may process multiple saved targets sequentially, but the operator must manually select and verify each active channel. A saved web connector captures the page the operator manually opens and selects.
 
 - The operator chooses a built-in source or a saved customer web connector.
 - Agent Shadi opens the source's configured application entry point or connector browser session.
