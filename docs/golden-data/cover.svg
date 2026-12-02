@@ -1,0 +1,80 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="560" viewBox="0 0 1200 560" role="img" aria-labelledby="title desc">
+<title id="title">Agent Shadi — The Golden Data Journey</title>
+<desc id="desc">A luminous data stream moves through five stages from messy source information to curated Golden Data. Click the image to explore the interactive journey.</desc>
+<defs>
+  <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#07111f"/><stop offset=".55" stop-color="#0b1830"/><stop offset="1" stop-color="#071d25"/></linearGradient>
+  <linearGradient id="headline" x1="0" y1="0" x2="1" y2="0"><stop stop-color="#f4f8ff"/><stop offset=".48" stop-color="#7ed7ff"/><stop offset="1" stop-color="#7df0c4"/></linearGradient>
+  <linearGradient id="flow" x1="0" y1="0" x2="1" y2="0"><stop stop-color="#318dff"/><stop offset=".58" stop-color="#42d7ed"/><stop offset="1" stop-color="#69e7b6"/></linearGradient>
+  <linearGradient id="card" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#102946" stop-opacity=".96"/><stop offset="1" stop-color="#102d36" stop-opacity=".92"/></linearGradient>
+  <linearGradient id="cta" x1="0" y1="0" x2="1" y2="0"><stop stop-color="#1767ae"/><stop offset=".55" stop-color="#087b91"/><stop offset="1" stop-color="#08795d"/></linearGradient>
+  <radialGradient id="halo"><stop stop-color="#1b83d5" stop-opacity=".3"/><stop offset="1" stop-color="#1b83d5" stop-opacity="0"/></radialGradient>
+  <filter id="glow" x="-60%" y="-60%" width="220%" height="220%"><feGaussianBlur stdDeviation="7" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+  <filter id="soft" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="20"/></filter>
+  <pattern id="grid" width="36" height="36" patternUnits="userSpaceOnUse"><path d="M36 0H0V36" fill="none" stroke="#83b8e4" stroke-opacity=".055" stroke-width="1"/></pattern>
+</defs>
+<rect width="1200" height="560" rx="28" fill="url(#bg)"/>
+<rect width="1200" height="560" rx="28" fill="url(#grid)"/>
+<ellipse cx="820" cy="210" rx="430" ry="260" fill="url(#halo)"/>
+<ellipse cx="170" cy="430" rx="280" ry="180" fill="#1169b6" opacity=".10" filter="url(#soft)"/>
+<g opacity=".45" fill="none" stroke="#3b8fca" stroke-width="1">
+ <path d="M45 95H1155M45 472H1155" stroke-dasharray="3 9"/>
+ <path d="M840 38V512M1090 38V512" stroke-dasharray="2 12" opacity=".35"/>
+</g>
+<g font-family="Inter,Segoe UI,Arial,sans-serif">
+  <g transform="translate(62 48)">
+    <circle cx="18" cy="15" r="15" fill="#123a58" stroke="#4cc8f4" stroke-width="1.5"/>
+    <path d="M10 15h16M18 7v16M12 9l12 12M24 9L12 21" stroke="#8beaff" stroke-width="1.7" stroke-linecap="round"/>
+    <text x="43" y="12" font-size="13" fill="#eaf5ff" font-weight="800" letter-spacing="2.5">AGENT SHADI</text>
+    <text x="43" y="29" font-size="9" fill="#7faac7" letter-spacing="2.2">THE GOLDEN DATA JOURNEY</text>
+  </g>
+  <g transform="translate(884 48)">
+    <rect width="254" height="34" rx="17" fill="#102741" stroke="#315979"/>
+    <circle cx="18" cy="17" r="4" fill="#67e5c1" filter="url(#glow)"/>
+    <text x="31" y="21" font-size="10" fill="#b9d9ed" letter-spacing="1.3">SCROLL-DRIVEN INTERACTIVE TOUR</text>
+  </g>
+  <text x="64" y="160" font-size="48" font-weight="800" letter-spacing="-1.7" fill="#f3f8ff">From messy information</text>
+  <text x="64" y="218" font-size="54" font-weight="850" letter-spacing="-2" fill="url(#headline)">to Golden Data.</text>
+  <text x="67" y="253" font-size="16" fill="#9db6cf">Follow one sample record as it moves through five careful stages.</text>
+  <text x="67" y="278" font-size="13" fill="#7595b2">Preserved sources · Structured extraction · Human review · Curated output</text>
+  <g transform="translate(68 326)">
+    <rect width="1064" height="112" rx="20" fill="#071624" fill-opacity=".72" stroke="#2a5471"/>
+    <path d="M62 57H1000" stroke="#1b506e" stroke-width="3" stroke-linecap="round"/>
+    <path d="M62 57H1000" stroke="url(#flow)" stroke-width="2.2" stroke-linecap="round" opacity=".95" filter="url(#glow)"/>
+    <g transform="translate(62 57)">
+      <circle r="24" fill="#12365c" stroke="#459df1" stroke-width="2"/><circle r="16" fill="#102a48" stroke="#5bc4ff"/>
+      <path d="M-8 -8h16v16h-16zM-5 -4h10M-5 0h10M-5 4h6" fill="none" stroke="#bcecff" stroke-width="1.7" stroke-linecap="round"/>
+      <text x="0" y="46" text-anchor="middle" font-size="10" fill="#b7d8f4" font-weight="700" letter-spacing="1">01 · COLLECT</text>
+    </g>
+    <g transform="translate(295 57)">
+      <circle r="24" fill="#12365c" stroke="#459df1" stroke-width="2"/><circle r="16" fill="#102a48" stroke="#5bc4ff"/>
+      <path d="M-8 -7h16M-8 0h16M-8 7h16M-3 -10v20M3 -10v20" stroke="#bcecff" stroke-width="1.5"/>
+      <text x="0" y="46" text-anchor="middle" font-size="10" fill="#b7d8f4" font-weight="700" letter-spacing="1">02 · STRUCTURE</text>
+    </g>
+    <g transform="translate(528 57)">
+      <circle r="24" fill="#123b58" stroke="#39c5e1" stroke-width="2"/><circle r="16" fill="#102e45" stroke="#65deec"/>
+      <path d="M-10 0c0-6 5-10 10-10S10-6 10 0 5 10 0 10-10 6-10 0zM-10 0h20M0-10v20" fill="none" stroke="#b4f4f6" stroke-width="1.4"/>
+      <text x="0" y="46" text-anchor="middle" font-size="10" fill="#aee7f0" font-weight="700" letter-spacing="1">03 · PROCESS</text>
+    </g>
+    <g transform="translate(761 57)">
+      <circle r="24" fill="#103b45" stroke="#42d8c6" stroke-width="2"/><circle r="16" fill="#102e3a" stroke="#71ead2"/>
+      <path d="M0 -10l9 4v7c0 6-4 9-9 12-5-3-9-6-9-12v-7zM-5 0l4 4 7-8" fill="none" stroke="#c0fff0" stroke-width="1.5" stroke-linejoin="round"/>
+      <text x="0" y="46" text-anchor="middle" font-size="10" fill="#b1ece2" font-weight="700" letter-spacing="1">04 · VERIFY</text>
+    </g>
+    <g transform="translate(1000 57)">
+      <circle r="26" fill="#104b43" stroke="#6ce8b8" stroke-width="2.5" filter="url(#glow)"/><circle r="17" fill="#10382f" stroke="#9bf2cc"/>
+      <path d="M-10 -5c0-3 20-3 20 0v10c0 4-20 4-20 0zM-10 -5c0 4 20 4 20 0M-10 0c0 4 20 4 20 0" fill="none" stroke="#cbffe4" stroke-width="1.5"/>
+      <text x="0" y="46" text-anchor="middle" font-size="10" fill="#c6ffe2" font-weight="800" letter-spacing="1">05 · GOLDEN DATA</text>
+    </g>
+  </g>
+  <g transform="translate(64 478)">
+    <rect width="300" height="48" rx="24" fill="url(#cta)" stroke="#82e5ee" stroke-opacity=".7"/>
+    <text x="26" y="30" fill="#f3ffff" font-size="13" font-weight="800" letter-spacing="1.4">EXPLORE THE JOURNEY</text>
+    <path d="M260 24h18m-7-7 7 7-7 7" fill="none" stroke="#efffff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+  <text x="1135" y="508" font-size="10" text-anchor="end" fill="#789bb5" letter-spacing="1.2">CLICK TO ENTER THE EXPERIENCE ↗</text>
+</g>
+<g fill="#81dfff">
+ <circle cx="430" cy="105" r="2" opacity=".6"/><circle cx="760" cy="120" r="2.5" opacity=".7"/><circle cx="1104" cy="255" r="2" opacity=".65"/><circle cx="970" cy="290" r="1.8" opacity=".6"/>
+ <circle cx="220" cy="300" r="1.8" opacity=".5"/><circle cx="1090" cy="305" r="1.6" opacity=".6"/><circle cx="930" cy="142" r="1.7" opacity=".7"/>
+</g>
+</svg>
