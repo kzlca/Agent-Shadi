@@ -58,7 +58,11 @@ Shadi is more than a message collector. Its purpose is to turn scattered informa
 
 Click the cover to follow a sample record through Agent Shadi's five-stage journey—from preserved source information to a reviewed, structured dataset.
 
-[![Explore the Agent Shadi Golden Data Journey](docs/golden-data/cover.svg)](https://kzlca.github.io/Agent-Shadi/golden-data/)
+<p align="center">
+  <a href="https://kzlca.github.io/Agent-Shadi/golden-data/">
+    <img src="docs/golden-data/cover.jpg" alt="Explore the Agent Shadi Golden Data Journey" width="620">
+  </a>
+</p>
 
 **Golden Data is a quality outcome—not a claim that an AI model is always right.**
 
