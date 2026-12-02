@@ -56,19 +56,11 @@ Shadi is more than a message collector. Its purpose is to turn scattered informa
 
 ## Golden Data
 
-```mermaid
-flowchart TD
-    A[Messy text, files and web sources] --> B[Preserved source inbox]
-    B --> C[Workflow schema, prompts and examples]
-    C --> D[AI extraction and/or deterministic rules]
-    D --> E[Normalization and validation]
-    E --> F[Duplicate and quality checks]
-    F --> G[Human correction and approval]
-    G --> H[Curated Golden Dataset]
-    H --> I[CSV, Excel or JSON]
-```
-**Golden Data is a quality outcome—not a claim that an AI model is always right.**
+Click the cover to follow a sample record through Agent Shadi's five-stage journey—from preserved source information to a reviewed, structured dataset.
 
+[![Explore the Agent Shadi Golden Data Journey](docs/golden-data/cover.svg)](https://kzlca.github.io/Agent-Shadi/golden-data/)
+
+**Golden Data is a quality outcome—not a claim that an AI model is always right.**
 ## More than one way to bring data in
 
 Different teams have different source systems. Shadi supports several input methods that feed into the same data-preparation workflow:
