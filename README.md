@@ -28,7 +28,7 @@
    - [Different Data, Different Rules](#different-data-different-rules)
    - [How Shadi Prepares Your Data](#how-shadi-prepares-your-data)
    - [Local-Model Extraction on an AMD RX 580](#local-model-extraction-on-an-amd-rx-580)
-   - [Shared GPU Computing — Remote Server and Client](#shared-gpu-computing)
+   - [Shared GPU Computing — Remote Server and Client](#private-workspace-use-another-computers-gpu)
    - [Review Studio and Terminal Review Desk](#review-studio-and-terminal-review-desk)
    - [Dataset Explorer and Duplicate Cleanup](#dataset-explorer-and-duplicate-cleanup)
    - [Ask Agent Shadi](#ask-agent-shadi)
