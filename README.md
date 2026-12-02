@@ -61,6 +61,7 @@ Click the cover to follow a sample record through Agent Shadi's five-stage journ
 [![Explore the Agent Shadi Golden Data Journey](docs/golden-data/cover.svg)](https://kzlca.github.io/Agent-Shadi/golden-data/)
 
 **Golden Data is a quality outcome—not a claim that an AI model is always right.**
+
 ## More than one way to bring data in
 
 Different teams have different source systems. Shadi supports several input methods that feed into the same data-preparation workflow:
