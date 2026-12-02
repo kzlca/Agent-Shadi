@@ -18,6 +18,29 @@
 </div>
 
 ---
+## Contents
+
+1. [The Point of Agent Shadi](#the-point-of-agent-shadi)
+2. [Golden Data](#golden-data)
+3. [Data Sources and Connectors](#more-than-one-way-to-bring-data-in)
+   - [Customer-Configurable Web Connectors](#customer-configurable-web-connectors)
+4. [The Data-Preparation Toolkit](#the-data-preparation-toolkit)
+   - [Different Data, Different Rules](#different-data-different-rules)
+   - [How Shadi Prepares Your Data](#how-shadi-prepares-your-data)
+   - [Local-Model Extraction on an AMD RX 580](#local-model-extraction-on-an-amd-rx-580)
+   - [Shared GPU Computing — Remote Server and Client](#shared-gpu-computing)
+   - [Review Studio and Terminal Review Desk](#review-studio-and-terminal-review-desk)
+   - [Dataset Explorer and Duplicate Cleanup](#dataset-explorer-and-duplicate-cleanup)
+   - [Ask Agent Shadi](#ask-agent-shadi)
+   - [Structured Export](#structured-export)
+5. [Getting Started](#getting-started)
+   - [Requirements and Installation](#requirements)
+   - [First-Use Setup](#first-use-setup)
+6. [Privacy, Security, and Limitations](#boundaries-privacy-and-security)
+7. [Technology and Project Structure](#technology-and-project-structure)
+8. [Development and Tests](#development-and-tests)
+9. [Documentation](#documentation)
+10. [License and Commercial Use](#license-and-commercial-use)
 
 ## The point of Agent Shadi
 
