@@ -4,7 +4,7 @@
 
 **A local AI-powered data-preparation workbench that transforms unstructured source material into structured records, validated tables, and ready-to-use Golden Data. Export results in multiple formats, such as XLSX, for search engines, other applications, and further research.**
 
-[![Version](https://img.shields.io/badge/version-1.9.0--beta.1-5965f2.svg)](VERSION)
+[![Version](https://img.shields.io/badge/version-2.0.0--beta.1-5965f2.svg)](VERSION)
 [![Python](https://img.shields.io/badge/Python-3.10%2B-3776ab.svg?logo=python&logoColor=white)](requirements.txt)
 [![Platforms](https://img.shields.io/badge/platform-Linux%20%7C%20Windows%20%7C%20macOS-555.svg)](#getting-started)
 [![License](https://img.shields.io/badge/license-PolyForm%20Noncommercial-orange.svg)](LICENSE)
@@ -29,7 +29,7 @@
    - [How Shadi Prepares Your Data](#how-shadi-prepares-your-data)
    - [Local-Model Extraction on an AMD RX 580](#local-model-extraction-on-an-amd-rx-580)
    - [Shared GPU Computing — Remote Server and Client](#private-workspace-use-another-computers-gpu)
-   - [Review Studio and Terminal Review Desk](#review-studio-and-terminal-review-desk)
+   - [Standalone Review Studio](#standalone-review-studio)
    - [Dataset Explorer and Duplicate Cleanup](#dataset-explorer-and-duplicate-cleanup)
    - [Ask Agent Shadi](#ask-agent-shadi)
    - [Structured Export](#structured-export)
@@ -183,11 +183,15 @@ The server listens locally at `127.0.0.1:8180`. In my setup, a context window of
 
 If you use longer prompts, more examples, larger messages, or want longer conversations with the built-in helper agent **Shadi AI**, you may need a larger context window. You can adjust this setting in LM Studio, `llama.cpp`, or your preferred inference tool.
 
-### Review Studio and Terminal Review Desk
+### Standalone Review Studio
 
-Inspect a proposed record beside its original source. Review provenance, confidence information, warnings, and validation messages; correct values; and keep supported change history. Review selected records in batches with explicit confirmation, or use the keyboard-oriented Terminal Review Desk.
+The **Review Studio** action opens a dedicated, full-viewport browser window rather than squeezing the work into a dashboard tab. The three-pane workspace keeps a fast queue, the complete original message, and editable extracted fields visible together. The original source stays in normal page flow, avoiding an inner message scroll trap; only the queue has its own scrolling region. Choose a page size up to 500, filter by source or issue, see queue statistics, and prefetch the next queue page in the background.
 
-Approval remains a human decision. A confidence score or warning is a signal to inspect—not proof that a record is correct or incorrect.
+The Studio is schema-driven and shows where each field came from (model extraction, deterministic rule, or manual correction). It supports text, numeric, boolean, array and object values, preserves the source beside the result, and handles Persian/Arabic RTL, English LTR, and mixed-direction content. Save edits, approve, reject, move between messages, or undo the last review action. Keyboard controls include J/K or arrow keys to navigate, A to approve, R to reject, S to save, E to edit, U to undo, and X to retry a failed extraction. Shortcuts are suppressed while typing in an input, textarea, select, content-editable control, or IME composition.
+
+For **Live Auto-extract**, the selected raw message is extracted automatically when the Studio loads or advances to the next eligible message. Manual retry remains available after an extraction error. The separate **Review extracted records** pipeline is for results that were already processed. The in-dashboard review view remains as a fallback, but the normal Review Studio action opens the standalone Studio in a separate window; allow pop-ups for the local Agent Shadi address.
+
+Approval remains a human decision. A confidence score or warning is a signal to inspect—not proof that a record is correct or incorrect. The terminal-based review application and its review-only launchers have been retired; the normal review workflow is the standalone browser Studio.
 
 ### Dataset explorer and duplicate cleanup
 
@@ -242,7 +246,7 @@ When the launcher reports that Agent Shadi has started, open:
 
 **http://127.0.0.1:8765**
 
-Keep the terminal window open while using the application. Stop the server with **Ctrl+C**.
+Keep the launcher/server window open while using the application; it hosts the local service and displays its logs. It is not a review interface. Stop the service with **Ctrl+C**. Choose **Review Studio** in the application to open the separate full-screen Review Studio window.
 
 ### First-use setup
 
@@ -283,10 +287,12 @@ The ngrok development address is assigned to the host account, so it normally st
 - The host stores a salted password hash and a signing secret in `data/remote_compute_host.json`; the ngrok authtoken is also stored there in plaintext. The client bearer token is stored in `data/remote_compute_client.json`. On POSIX, the application requests owner-only directory/file modes; on Windows, access follows inherited filesystem ACLs and must be restricted to the intended user. These files are **not encrypted by Agent Shadi**. Protect the operating-system account, the whole `data/` directory, and any backups.
 - Access tokens expire after 365 days. Changing the host password invalidates all previously issued tokens. Disconnect removes the saved token from that client computer; it does not remotely invalidate a token that someone copied earlier. Rotate the host password to revoke all issued sessions.
 - The worker accepts at most 20 queued/running jobs and supports one or two concurrent jobs. A client job does not require a separate host approval prompt. Only share the address/password with trusted, authorized users.
+- **Live Review Studio uses a one-request/one-response transport for each remote message.** The client sends one authenticated `POST /jobs/complete`; the worker queues and processes the extraction, then returns the complete JSON result on that same response. The live-review path does not make a per-message `/session` preflight, open an SSE/event subscription, reconnect, request job status, or poll progress. Selecting the next message creates one new request. The Studio's queue-page prefetch requests go to the client's own Agent Shadi server, not the remote Worker API. Independent connection monitoring remains separate from message extraction and may perform cached health checks on its own cadence.
+- Both the remote host and client must be updated to a version that supports `/jobs/complete`. An older worker returns a clear unsupported-endpoint error; update the host before resuming remote live review. Because the client waits for the full result on one HTTP response, the tunnel and hosting environment must allow a request to remain open for the model's full extraction time. Fewer HTTP requests do not guarantee that a provider will allow a long-running response or waive its other plan limits.
 - HTTPS protects traffic in transit to the tunnel endpoint, but ngrok or Cloudflare is part of the transport path. This is not provider-blind end-to-end encryption. Do not send information to a host or tunnel provider unless you are authorized to share it.
-- The worker displays application-level HTTP request and payload counters. They are estimates, reset when the host application restarts, and exclude protocol framing and provider accounting. Check the tunnel provider's dashboard for actual usage. As checked on 2026-12-02, ngrok's Free plan lists 20,000 HTTP/S requests and 1 GB of data transfer out per month; quotas and plan terms can change. See [ngrok pricing limits](https://ngrok.com/docs/pricing-limits).
+- The worker displays application-level HTTP request and payload counters. They are estimates, reset when the host application restarts, and exclude protocol framing and provider accounting. Check the tunnel provider's dashboard for actual usage. Tunnel quotas, request-duration limits, and plan terms can change; confirm the current limits with your provider before relying on a workload. See [ngrok pricing limits](https://ngrok.com/docs/pricing-limits).
 
-The remote client and real-model host/tunnel flows were tested on one Linux computer using a local Qwen model and synthetic messages. A separate office-to-home computer acceptance test has **not** yet been completed; treat the feature as beta until you test it on your own networks.
+The one-response contract is covered by automated tests that assert exactly one Worker API POST and no per-job status, SSE, or progress requests. A real home-GPU-to-office-client run through the intended tunnel, including long-response timeout behavior and the provider's actual request accounting, still needs acceptance testing; treat Remote Compute as beta until that test passes.
 
 ## Boundaries, privacy, and security
 
@@ -310,14 +316,14 @@ The remote client and real-model host/tunnel flows were tested on one Linux comp
 ```text
 Agent-Shadi/
 ├── app/              # API, UI, collectors, connectors and processing logic
+│   └── static/       # Dashboard and standalone Review Studio HTML/CSS/JS
 ├── knowledge/        # Workflow, connector and Golden Data guidance
 ├── docs/             # Architecture notes
 ├── examples/         # Fictional, synthetic input examples
 ├── tests/            # Automated regression tests
-├── run.sh            # Linux launcher
-├── run_windows.bat   # Windows launcher
-├── run_macos.command # macOS launcher
-└── review.sh         # Terminal Review Desk launcher
+├── run.sh            # Linux service launcher
+├── run_windows.bat   # Windows service launcher
+└── run_macos.command # macOS service launcher
 ```
 
 ## Development and tests
@@ -344,6 +350,8 @@ Automated tests do not replace live acceptance testing with your own model endpo
 
 - [Start here](START_HERE.txt) — quick installation and first workflow.
 - [Product overview](PRODUCT_OVERVIEW.md) — product goals and engineering principles.
+- [Review Studio and Remote Live Review](docs/REVIEW_STUDIO_AND_REMOTE_TRANSPORT.md) — standalone review workflow and one-request Worker contract.
+- [2.0.0-beta.1 patch notes](PATCH_NOTES_2.0.0-beta.1.txt) — patch scope, apply instructions, and validation status.
 - [Golden Data guide](knowledge/golden-data.md) — how to curate a trusted dataset.
 - [Changelog](CHANGELOG.md) — release history.
 - [Third-party notices](THIRD_PARTY_NOTICES.md) — dependency attribution.

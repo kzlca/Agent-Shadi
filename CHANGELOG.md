@@ -1,5 +1,43 @@
 # Changelog
 
+## 2.0.0-beta.1 — Standalone Review Studio and Single-Request Remote Extraction
+
+### Standalone Review Studio
+- Replace the cramped dashboard sub-view as the primary review destination with a dedicated full-viewport browser window and a three-pane queue/source/fields workspace.
+- Keep the entire source message visible in normal page flow instead of trapping long messages inside a nested scroll area; retain independent queue scrolling and background next-page prefetch.
+- Add queue and review statistics, source/issue filters, configurable page size, schema-driven type-aware editing, source-to-field provenance, confidence and validation warnings, save, approve, reject, Undo, and manual/automatic advance.
+- Support RTL/LTR and mixed-direction text; suppress keyboard shortcuts while an editor, input, select, or IME composition is active.
+- Automatically extract the selected raw message on Live Auto-extract queue load and advance. Keep manual retry for failures.
+- Retire the terminal review client, review-only launch scripts, and desktop-menu installer. The ordinary OS launch scripts remain to start the local Agent Shadi service.
+
+### Remote Live Review request efficiency and compatibility
+- Add authenticated `POST /jobs/complete` on the Worker. It accepts one complete extraction request, queues the work, and returns the complete result on the same HTTP response after processing finishes.
+- Route Live Review through `RemoteComputeManager.extract_complete`: one Worker API request per selected remote message, without per-message `/session` preflight, SSE subscription, reconnect, status GET, or progress polling.
+- Treat `remote_online` as a usable remote selection in the browser. Do not use a worker progress endpoint for Live Review.
+- Keep existing streaming and polling transports available for other processing paths; the one-request contract applies to the dedicated Live Review message path.
+- Recover orphaned `processing` queue entries after application restart as interrupted items.
+
+### Versioning, tests, and documentation
+- Bump the source version to `2.0.0-beta.1` for the major review workflow and remote transport change.
+- Update the README, quick start, product overview, distribution roadmap, contributor guidance, publishing checklist, build information, and patch notes for the browser-first review workflow and remote request contract.
+- Add regression tests for complete-result transport, one-request behavior, remote status handling, automatic review extraction, and the standalone window.
+- Preserve the 1.9.0-beta.2 Windows UTF-8 collector fix.
+
+## 1.9.0-beta.2 — Windows UTF-8 Collector and Browser Review Desk
+
+### Windows collector compatibility
+- Configure the collector runner's standard output and error streams for UTF-8 with replacement handling before startup output is written.
+- Force UTF-8 Python I/O in the collector subprocess environment and retain explicit UTF-8 decoding in the parent process.
+- Replace the Unicode arrow in the collector startup diagnostic with an ASCII separator to avoid Windows cp1252 console encoding failures.
+
+### Browser-based Review Desk
+- Make the in-app Review Desk the primary one-by-one review experience; remove the separate terminal-launch card from the browser interface while keeping the existing terminal tools available for compatibility.
+- Present the original source beside an inline, workflow-schema-driven editor with immediate Save, Approve and Reject actions and queue auto-advance.
+- Support string, integer, number, boolean, array and object fields, and preserve existing legacy/custom record keys when a record is edited.
+- Improve Persian/Arabic and mixed-direction rendering with `dir="auto"`, bidi-safe text layout, and Arabic/Persian-capable system font fallbacks.
+- Keep keyboard review shortcuts inactive while an editable control or IME composition is active; add direct save/focus shortcuts for the review workspace.
+- Add regression coverage for collector UTF-8 configuration, generic record-field preservation, and the browser-first review UI.
+
 ## 1.9.0-beta.1 — Live AI Review and Private Workspace
 
 ### Live AI Review and extraction visibility

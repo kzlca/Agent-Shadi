@@ -32,7 +32,7 @@ The application does not automatically search for channels, click search results
 7. **Deduplicate** — use stable source IDs where available and content fingerprints as a fallback.
 8. **Inbox** — route captured items into a shared review queue without silently treating historical archives as current-run input.
 9. **Extract** — apply workflow-specific fields and model/rules-based processing independently of the source platform.
-10. **Review** — let the operator inspect, correct, approve, reject, and export the structured records.
+10. **Review** — the standalone browser Review Studio presents the full original source beside schema-aware values and provenance. The operator corrects, approves, rejects, undoes the last review action, and exports reviewed records.
 
 ## Main boundaries
 
@@ -44,6 +44,7 @@ The application does not automatically search for channels, click search results
 - `app/collectors/web_inspector.py` manages the live browser inspector and visual selector mapping.
 - `app/collectors/browser_runtime.py` centralizes persistent browser profile and launch handling.
 - `app/server.py` connects collection, extraction, review, settings, and persistence through the local API.
+- `app/static/review_studio.html`, `review-studio.css`, and `review-studio.js` implement the separate full-viewport review window; the main dashboard opens it without starting a second server or terminal process.
 
 The source-neutral contracts are an architectural foundation; not every legacy collector has yet been replaced by the unified adapter pipeline. The existing collection paths remain covered by regression tests while migration proceeds.
 

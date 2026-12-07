@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en" dir="ltr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#0a111b">
+  <meta name="description" content="Agent Shadi — standalone high-speed human review workspace">
+  <title>Review Studio — Agent Shadi</title>
+  <link rel="icon" type="image/svg+xml" href="/static/shadi-icon.svg?v=__APP_VERSION__">
+  <link rel="stylesheet" href="/static/review-studio.css?v=__APP_VERSION__">
+</head>
+<body class="review-studio">
+  <header class="rs-topbar">
+    <a class="rs-brand" href="/" title="Return to Agent Shadi">
+      <span class="rs-mark">S</span>
+      <span><b>Agent Shadi</b><small>REVIEW STUDIO</small></span>
+    </a>
+    <div class="rs-top-center">
+      <label for="rsWorkflow">WORKFLOW</label>
+      <select id="rsWorkflow" aria-label="Active workflow"></select>
+      <span class="rs-mode" id="rsMode">Loading</span>
+    </div>
+    <div class="rs-top-actions">
+      <button class="rs-button rs-quiet" id="rsUndo" disabled title="Undo the most recent review action (U)">↶ Undo</button>
+      <button class="rs-button rs-quiet" id="rsRefresh" title="Refresh queue (F5)">↻ Refresh</button>
+      <a class="rs-button rs-quiet" href="/" target="_blank" rel="noopener">Dashboard ↗</a>
+    </div>
+  </header>
+
+  <section class="rs-stats" aria-label="Review statistics">
+    <div><small id="rsQueueLabel">QUEUE</small><b id="rsQueueCount">—</b><span id="rsQueueHint">Waiting</span></div>
+    <div><small>NEEDS APPROVAL</small><b id="rsNeedsReview">—</b><span>Human decisions</span></div>
+    <div><small>APPROVED</small><b id="rsApproved">—</b><span>Ready for export</span></div>
+    <div><small>MESSAGES</small><b id="rsMessages">—</b><span>In this workflow</span></div>
+    <div class="rs-stats-right"><span id="rsStatus" role="status" aria-live="polite">Loading workspace…</span></div>
+  </section>
+
+  <section class="rs-toolbar">
+    <div class="rs-filter-main">
+      <div class="rs-search-wrap"><span>⌕</span><input id="rsSearch" autocomplete="off" placeholder="Search message, source, reference or extracted value…" aria-label="Search review queue"></div>
+      <select id="rsSource" aria-label="Filter by source"><option value="all">All sources</option></select>
+      <select id="rsIssue" aria-label="Filter by review issue">
+        <option value="all">All records</option><option value="errors">Has errors</option><option value="warnings">Has warnings</option><option value="low_confidence">Low confidence</option><option value="missing_required">Missing required</option>
+      </select>
+      <button class="rs-button rs-secondary" id="rsApply">Apply</button>
+      <button class="rs-button rs-quiet" id="rsClear">Clear</button>
+    </div>
+    <div class="rs-filter-options">
+      <label><span>Pipeline</span><select id="rsPath"><option value="live">Auto-extract raw messages</option><option value="processed">Review extracted records</option></select></label>
+      <label><span>After decision</span><select id="rsAdvance"><option value="true">Auto-advance</option><option value="false">Manual advance</option></select></label>
+      <label><span>Page</span><select id="rsPageSize"><option>50</option><option>100</option><option>250</option><option selected>500</option></select></label>
+    </div>
+  </section>
+
+  <main class="rs-workspace">
+    <aside class="rs-queue-panel">
+      <div class="rs-panel-head">
+        <div><small>FAST QUEUE</small><h2 id="rsQueueTitle">Messages</h2></div>
+        <div class="rs-paging"><button id="rsPrev" title="Previous page">‹</button><button id="rsNext" title="Next page">›</button></div>
+      </div>
+      <div class="rs-queue-list" id="rsQueueList" aria-label="Review queue"></div>
+      <div class="rs-queue-foot"><span id="rsQueuePosition">0 items</span><span>J/K or ↑/↓ to move</span></div>
+    </aside>
+
+    <section class="rs-source-panel">
+      <div class="rs-panel-head">
+        <div><small>ORIGINAL EVIDENCE</small><h2>Source message</h2></div>
+        <span class="rs-source-state" id="rsSourceState">No item selected</span>
+      </div>
+      <div class="rs-source-meta" id="rsSourceMeta"></div>
+      <article class="rs-source-text" id="rsSourceText" dir="auto">Choose a message from the queue.</article>
+      <div class="rs-source-reference" id="rsSourceReference"></div>
+    </section>
+
+    <section class="rs-fields-panel">
+      <div class="rs-panel-head">
+        <div><small>STRUCTURED RESULT</small><h2 id="rsFieldsTitle">Extracted fields</h2></div>
+        <span class="rs-confidence" id="rsConfidence">—</span>
+      </div>
+      <div id="rsWorkState" class="rs-work-state" hidden></div>
+      <div id="rsAlerts"></div>
+      <div class="rs-fields-list" id="rsFieldsList">
+        <div class="rs-empty-fields">The extracted values will appear here beside their source message.</div>
+      </div>
+      <div class="rs-actions" id="rsActions">
+        <button class="rs-button rs-secondary" id="rsSave" disabled>Save edits <kbd>S</kbd></button>
+        <button class="rs-button rs-danger" id="rsReject" disabled>Reject <kbd>R</kbd></button>
+        <button class="rs-button rs-approve" id="rsApprove" disabled>Approve <kbd>A</kbd></button>
+      </div>
+      <div class="rs-detail-foot" id="rsDetailFoot">
+        <span>J / K Move · A Approve · R Reject · S Save · E Edit · U Undo</span>
+        <button id="rsContinue" class="rs-button rs-primary" hidden>Continue to next item → <kbd>Enter</kbd></button>
+      </div>
+    </section>
+  </main>
+
+  <div id="rsToast" class="rs-toast" role="status" aria-live="polite"></div>
+  <script>window.AGENT_SHADI_VERSION="__APP_VERSION__";</script>
+  <script src="/static/review-studio.js?v=__APP_VERSION__"></script>
+</body>
+</html>

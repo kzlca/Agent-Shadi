@@ -42,13 +42,13 @@ AI output alone is not considered ground truth. Shadi helps an operator create a
 - Source-neutral contracts and adapters establish a shared acquisition model.
 - SQLite stores workflows, messages, records, connector definitions, settings, and review history.
 - Configurable model endpoints and deterministic processing handle extraction.
-- The Review Studio and Terminal Review Desk support human approval and correction.
+- The standalone, full-viewport browser Review Studio is the primary human-in-the-loop hub. It combines queue navigation, full source evidence, schema-aware edits, provenance, decisions, undo, keyboard controls, RTL/LTR support, and live auto-extraction. The terminal review client is retired.
 
 ## Scope and limitations
 
 A web connector is a configurable integration, not a universal scraping guarantee. Sites can change their DOM, expose only virtualized content, restrict automation, or require manual interaction. Each connector must be tested against the target site and used within the operator's authorization and applicable service terms. Browser-based connectors do not control native desktop applications.
 
-The current release is distributed as Python source with a local web interface and launch scripts. A signed, compiled desktop installer is a separate packaging task. The application is designed for local single-user use, not hardened multi-tenant hosting.
+The current release is distributed as Python source with a local web interface and service launch scripts. Review takes place in a dedicated browser window; terminal windows are used only to host/log the local service. A signed, compiled desktop installer is a separate packaging task. The application is designed for local single-user use, not hardened multi-tenant hosting.
 
 ## Example data
 

@@ -5,6 +5,8 @@ ROOT = Path(__file__).resolve().parents[1]
 HTML = (ROOT / "app/static/index.html").read_text(encoding="utf-8")
 JS = (ROOT / "app/static/app.js").read_text(encoding="utf-8")
 CSS = (ROOT / "app/static/styles.css").read_text(encoding="utf-8")
+WORKBENCH_CSS = (ROOT / "app/static/workbench.css").read_text(encoding="utf-8")
+REVIEW_STUDIO_JS = (ROOT / "app/static/review-studio.js").read_text(encoding="utf-8")
 
 
 class UIRefinementTests(unittest.TestCase):
@@ -78,10 +80,23 @@ class UIRefinementTests(unittest.TestCase):
         self.assertIn('option value="rubika"', JS)
         self.assertNotIn('option value="both"', JS)
 
-    def test_review_command_terminal_is_standalone_not_embedded_in_webapp(self):
-        self.assertIn("function renderStandaloneReviewLaunchCard()", JS)
-        self.assertIn("Agent Shadi Review Desk", JS)
-        self.assertIn("Process all queued messages", JS)
+    def test_browser_review_desk_is_primary_and_schema_aware(self):
+        self.assertNotIn("renderStandaloneReviewLaunchCard", JS)
+        self.assertNotIn("bindStandaloneReviewLaunchCard", JS)
+        self.assertNotIn("/api/review/launch", JS)
+        self.assertIn("function reviewFieldEditor(field,value)", JS)
+        self.assertIn("function saveReviewRecord(recordId)", JS)
+        self.assertIn('data-review-record="${esc(r.id)}"', JS)
+        self.assertIn('id="reviewSaveCurrent"', JS)
+        self.assertIn('id="reviewApproveCurrent"', JS)
+        self.assertIn('id="reviewRejectCurrent"', JS)
+        self.assertIn('dir="auto"', JS)
+        self.assertIn("data-review-field", JS)
+        self.assertIn("reviewFallbackFieldType", JS)
+        self.assertIn("type==='date'", JS)
+        self.assertIn("replace(/[۰-۹٠-٩]/g", JS)
+        self.assertIn("function showReviewCommandHelp()", JS)
+        self.assertIn("e.isComposing||e.repeat", JS)
         self.assertIn("explicit_batch:true", JS)
         self.assertIn("renderBatchProcessAction(", JS)
         self.assertIn("/review/live/queue", JS)
@@ -89,6 +104,9 @@ class UIRefinementTests(unittest.TestCase):
         self.assertIn("data-review-path=\"live\"", JS)
         self.assertNotIn('id="reviewCommandForm"', JS)
         self.assertNotIn("runReviewCommandFromInput", JS)
+        self.assertIn('font-family: "Vazirmatn", "Noto Sans Arabic"', WORKBENCH_CSS)
+        self.assertIn("unicode-bidi: plaintext", WORKBENCH_CSS)
+        self.assertNotIn("direction: auto", WORKBENCH_CSS)
 
     def test_process_all_is_a_prominent_counted_one_click_action(self):
         self.assertIn("${renderBatchProcessAction(s,'dashboard')}",JS)
@@ -104,7 +122,9 @@ class UIRefinementTests(unittest.TestCase):
     def test_dashboard_run_controls_route_to_live_review_when_live_path_is_selected(self):
         server = (ROOT / "app/server.py").read_text(encoding="utf-8")
         self.assertIn("const liveReviewPath=(cfg.review_settings||{}).processing_path==='live'", JS)
-        self.assertIn("liveReviewPath?()=>setView('review'):startProcessing", JS)
+        self.assertIn("liveReviewPath?openStandaloneReviewStudio:startProcessing", JS)
+        self.assertIn("function openStandaloneReviewStudio()", JS)
+        self.assertIn("item.view==='review'?openStandaloneReviewStudio():setView(item.view)", JS)
         self.assertIn("if((state.config?.review_settings||{}).processing_path==='live')", JS)
         self.assertIn("Live AI · one by one. Use the explicit Process all queued messages action", server)
         self.assertIn("Auto-processing was held because this workflow uses Live AI one-by-one review", server)
@@ -136,23 +156,16 @@ class UIRefinementTests(unittest.TestCase):
         self.assertIn('flex:1 1 auto;min-height:0;overflow-y:auto',CSS)
         self.assertIn('height:100dvh;min-height:0;overflow:hidden',CSS)
 
-    def test_live_extraction_progress_polls_without_initial_idle_race_and_recovers_after_refresh(self):
-        self.assertIn("function startLiveProgressPolling(messageId)", JS)
-        # Polling is scheduled rather than called immediately. Keep the
-        # interval flexible so harmless tuning does not invalidate this test.
-        self.assertRegex(JS, r"r\.liveProgressTimer=setInterval\(poll,\d+\)")
-        self.assertIn("const poll=async()=>", JS)
-        self.assertIn("if(pending)return;pending=true;", JS)
-        self.assertIn(
-            "`/api/workflows/${workflowId()}/review/live/${messageId}/progress`",
-            JS,
-        )
-        self.assertIn("if(current&&current.status==='processing')startLiveProgressPolling(current.id)", JS)
-        self.assertNotIn("await poll();", JS)
-        self.assertIn("progress.status==='idle'?null:progress", JS)
+    def test_live_review_waits_for_complete_result_without_progress_polling(self):
+        self.assertNotIn("function startLiveProgressPolling(messageId)", JS)
+        self.assertNotIn("review/live/${messageId}/progress", JS)
+        self.assertNotIn("r.liveProgressTimer=setInterval(poll,", JS)
+        self.assertIn("async function runLiveExtraction(messageId)", JS)
+        self.assertIn("queueMicrotask(()=>runLiveExtraction(current.id))", JS)
+        self.assertIn("AUTO-EXTRACT", REVIEW_STUDIO_JS)
+        self.assertIn("autoExtract:true", REVIEW_STUDIO_JS)
         self.assertIn("m.status==='interrupted'", JS)
         self.assertIn("Previous attempt:", JS)
-        self.assertIn("if(p.status==='completed'||p.status==='failed')", JS)
 
     def test_agent_ui_is_an_app_operator_not_read_only(self):
         self.assertIn("APP-AWARE AGENT", JS)
@@ -169,7 +182,7 @@ class UIRefinementTests(unittest.TestCase):
     def test_live_model_status_rechecks_and_never_trusts_bootstrap_green_flag(self):
         self.assertIn('/api/settings/model/status',JS)
         self.assertIn('function checkModelStatus(',JS)
-        self.assertIn('setInterval(()=>{if(!document.hidden)checkModelStatus({force:true})},30000)',JS)
+        self.assertIn('setInterval(()=>{if(!document.hidden&&document.hasFocus())checkModelStatus({force:true})},30000)',JS)
         self.assertIn("window.addEventListener('focus'",JS)
         self.assertIn("document.addEventListener('visibilitychange'",JS)
         self.assertIn("['online','remote_online'].includes(h.status)?'ok'",JS)
@@ -298,22 +311,25 @@ class UIRefinementTests(unittest.TestCase):
     def test_review_studio_uses_standalone_keyboard_first_review_desk(self):
         self.assertIn("async function renderReview()", JS)
         self.assertIn("/review/queue", JS)
-        self.assertIn("Agent Shadi Review Desk", JS)
+        self.assertIn("Review Studio", JS)
         self.assertIn("Process all queued messages", JS)
         self.assertIn("explicit_batch:true", JS)
         self.assertIn("renderBatchProcessAction(", JS)
-        self.assertIn("renderStandaloneReviewLaunchCard()", JS)
+        self.assertIn("function reviewFieldEditor(field,value)", JS)
+        self.assertIn("function saveReviewRecord(recordId)", JS)
+        self.assertIn("data-review-record", JS)
+        self.assertIn("data-review-field", JS)
         self.assertIn("data-review-mode=\"guided\"", JS)
         self.assertIn("data-review-mode=\"batch\"", JS)
         self.assertIn("review-switch", JS)
         self.assertIn(".review-studio-grid", CSS)
         self.assertNotIn("reviewCommandForm", JS)
         self.assertNotIn('id="reviewCommandInput"', JS)
-        tui=(ROOT / "review_tui.py").read_text(encoding="utf-8")
-        self.assertIn('header = f"{self.workflow_name}  ·  {mode}', tui)
-        self.assertIn('self._put(1, 1, "NUMBERED QUEUE"', tui)
-        self.assertIn('if op in {"a", "approve", "r", "reject", "select", "deselect"}:', tui)
-        self.assertIn('if op == "undo": self.undo(); return', tui)
+        studio=(ROOT / "app/static/review-studio.js").read_text(encoding="utf-8")
+        self.assertIn("FAST QUEUE", (ROOT / "app/static/review_studio.html").read_text(encoding="utf-8"))
+        self.assertIn("undoLast()", studio)
+        self.assertIn("prefetchNextPage()", studio)
+        self.assertIn("function isTypingTarget(target)", studio)
 
     def test_review_studio_uses_real_edit_and_approval_routes(self):
         self.assertIn("/api/records/${ids[0]}/${action}", JS)
@@ -321,7 +337,7 @@ class UIRefinementTests(unittest.TestCase):
         self.assertIn("/api/workflows/${workflowId()}/quality/undo", JS)
 
     def test_review_studio_guided_approval_and_native_desk_navigation(self):
-        tui=(ROOT / "review_tui.py").read_text(encoding="utf-8")
+        studio=(ROOT / "app/static/review-studio.js").read_text(encoding="utf-8")
         self.assertIn('> Review Studio <em id="reviewBadge"',HTML)
         self.assertIn('id="reviewStudioAutoAdvance"',JS)
         self.assertIn('id="reviewPageSize"',JS)
@@ -332,9 +348,8 @@ class UIRefinementTests(unittest.TestCase):
         self.assertIn('rstate.position=Math.max(0,Math.min(Number(rstate.position)||0',JS)
         self.assertIn('if(target>=r.items.length&&r.hasMore)',JS)
         self.assertIn('if(target<0&&r.offset>0)',JS)
-        self.assertIn('if op == "undo": self.undo(); return',tui)
-        self.assertIn('if op == "page":',tui)
-        self.assertIn('parse_rows(arg',tui)
+        self.assertIn("async function undoLast()",studio)
+        self.assertIn("async function applyFilters()",studio)
 
 
 
@@ -416,8 +431,8 @@ def test_ai_only_mode_manual_extraction_default_and_platform_blueprints_are_visi
         self.assertIn('const current=await api(`/api/web-connectors/${state.activeWebConnectorId}/inspect/status`)', JS)
 
     def test_review_numeric_shortcut_opens_field_editor_and_refresh_preserves_record(self):
-        source=(ROOT / "review_tui.py").read_text(encoding="utf-8")
-        self.assertIn('target = int(key) - 1', source)
-        self.assertIn('replacement = self._prompt_edit_value(label, current_text)', source)
-        self.assertIn('self.refresh(preserve=True)', source)
-        self.assertIn('Saved and refreshed live record', source)
+        source=(ROOT / "app/static/review-studio.js").read_text(encoding="utf-8")
+        self.assertIn("const key=event.key.toLowerCase()", source)
+        self.assertIn("const target=event.target", source)
+        self.assertIn("target.isContentEditable", source)
+        self.assertIn("editSelectedField()", source)

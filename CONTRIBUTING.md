@@ -22,12 +22,14 @@ python -m pytest -q
 ## Contribution guidelines
 
 - Keep changes focused and explain the problem they solve.
-- Add or update regression tests for behaviour changes.
+- Add or update regression tests for behaviour changes. The primary review experience is `app/static/review_studio.html` with `review-studio.css` and `review-studio.js`; do not add a new terminal review client.
+- For remote Live Review changes, test the complete-result `/jobs/complete` exchange and assert that one selected message creates exactly one Worker API request with no status polling, SSE subscription, or reconnect loop.
+- Preserve the Windows collector's UTF-8 stream and child-process environment configuration when changing `app/automation/collector_runner.py`.
 - Preserve source provenance and distinguish current-run captures from historical data.
 - Do not introduce automatic channel discovery or channel switching. Telegram and Rubika targets are processed sequentially for the selected platform, but the operator manually selects and verifies every active channel; web connectors capture the manually selected page.
 - Never log or transmit browser credentials, cookies, local storage values, or raw source content unless a user-facing feature explicitly requires it and obtains informed consent.
 - Do not claim full date coverage without verifiable boundary evidence.
-- Update `CHANGELOG.md` and relevant documentation for user-visible changes.
+- Update `CHANGELOG.md`, `BUILD_INFO.txt`, and relevant documentation for user-visible changes, including keyboard shortcuts, the separate browser window, remote transport limits, and platform acceptance status.
 - Avoid committing `data/`, `config.json`, browser profiles, exports, logs, `.env` files, virtual environments, or local databases.
 
 ## License for contributions

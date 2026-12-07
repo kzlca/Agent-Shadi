@@ -2,19 +2,22 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 PYTHON_BIN="${PYTHON_BIN:-python3}"
+export PYTHONUTF8=1
+export PYTHONIOENCODING=utf-8
+if [ -x .venv/bin/python ]; then PYTHON_BIN=".venv/bin/python"; fi
 if ! command -v "$PYTHON_BIN" >/dev/null 2>&1; then
   echo "Python 3 was not found. Install Python 3.10+ first."
   exit 1
 fi
-if [ ! -d .venv ]; then "$PYTHON_BIN" -m venv .venv; fi
-source .venv/bin/activate
-python -m pip install --upgrade pip
-python -m pip install -r requirements.txt
+if ! "$PYTHON_BIN" -c "import fastapi, uvicorn, httpx, pandas, playwright" >/dev/null 2>&1; then
+  echo "Agent Shadi dependencies are missing. Run ./setup.sh once, then launch again."
+  exit 1
+fi
 
 # Do not force Playwright's browser CDN download. In some regions the CDN
 # returns HTTP 403 even while normal internet access works. Structura can use
 # the distro-provided Chromium/Chrome executable instead.
-BROWSER_INFO="$(python - <<'PY'
+BROWSER_INFO="$("$PYTHON_BIN" - <<'PY'
 from pathlib import Path
 from app.collectors.browser_runtime import find_system_chromium
 from playwright.sync_api import sync_playwright
@@ -51,4 +54,4 @@ echo
 echo "Agent Shadi is starting. Keep this terminal open."
 echo "Open http://127.0.0.1:8765 in your browser."
 echo "Stop the server with Ctrl+C."
-python -m uvicorn app.server:app --host 127.0.0.1 --port 8765
+"$PYTHON_BIN" -m uvicorn app.server:app --host 127.0.0.1 --port 8765

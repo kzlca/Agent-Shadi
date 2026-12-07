@@ -23,6 +23,21 @@ OUTPUT_DIR = BASE / "Collected_InputData_Extractions_Outputs"
 CONFIG_PATH = BASE / "config.json"
 SESSION_ROOT = BASE / "browser_sessions"
 
+
+def configure_utf8_console() -> None:
+    """Keep collector diagnostics readable on Windows and other narrow consoles."""
+    os.environ["PYTHONIOENCODING"] = "utf-8"
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if callable(reconfigure):
+            try:
+                reconfigure(encoding="utf-8", errors="replace")
+            except (OSError, ValueError):
+                # Some embedded/closed streams do not support reconfiguration.
+                # File and subprocess payloads still use explicit UTF-8 handling.
+                pass
+
+
 MONTH_NAMES = {
     1: "farvardin", 2: "ordibehesht", 3: "khordad", 4: "tir",
     5: "mordad", 6: "shahrivar", 7: "mehr", 8: "aban",
@@ -387,6 +402,7 @@ def combine_for_range(
 
 
 def main():
+    configure_utf8_console()
     parser = argparse.ArgumentParser(description="Agent Shadi collector runner")
     parser.add_argument("--platform", choices=["telegram", "rubika"], required=True)
     parser.add_argument("--start-date", required=True)
@@ -417,7 +433,7 @@ def main():
         module.SESSION_DIR = str(SESSION_ROOT / platform)
         Path(module.SESSION_DIR).mkdir(parents=True, exist_ok=True)
 
-    print(f"Agent Shadi collector run: {args.platform} · {start_date} → {end_date}", flush=True)
+    print(f"Agent Shadi collector run: {args.platform} | {start_date} - {end_date}", flush=True)
     platform_results: dict[str, Any] = {}
     # Remove previous outputs for the one channel being collected. A failed channel must
     # never cause yesterday's raw file to be mistaken for today's result.

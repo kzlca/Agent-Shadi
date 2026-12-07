@@ -694,5 +694,74 @@ class RemoteComputeTests(unittest.TestCase):
         self.assertNotIn("/api/workflows", paths)
 
 
+    def test_extract_complete_uses_one_authenticated_worker_request_and_no_polling(self):
+        self.manager._client_config = {
+            "base_url": "https://agent-shadi-demo.ngrok-free.dev",
+            "token": "test-token",
+            "connected_at": int(time.time()),
+        }
+        response = Mock(status_code=200)
+        response.json.return_value = {
+            "ok": True, "status": "completed", "result": {"data": {"title": "Remote complete"}}
+        }
+        with patch("app.remote_compute.httpx.Client") as client_cls:
+            client = client_cls.return_value.__enter__.return_value
+            client.post.return_value = response
+            result = self.manager.extract_complete(
+                local_extractor=lambda: {"data": {"title": "local"}},
+                raw_text="Persian source متن کامل",
+                posted_at=None,
+                workflow_config={
+                    "fields": [{"name": "title"}],
+                    "collector": {"private_token": "must-not-be-sent"},
+                },
+                timeout_seconds=180,
+            )
+        self.assertEqual(result["data"]["title"], "Remote complete")
+        client.post.assert_called_once()
+        self.assertTrue(client.post.call_args.args[0].endswith("/jobs/complete"))
+        kwargs = client.post.call_args.kwargs
+        self.assertEqual(kwargs["headers"]["Authorization"], "Bearer test-token")
+        self.assertRegex(kwargs["headers"]["X-Agent-Shadi-Request-ID"], r"^[0-9a-f]{32}$")
+        self.assertNotIn("collector", kwargs["json"]["workflow_config"])
+        self.assertEqual(client.get.call_count, 0)
+        self.assertEqual(client.stream.call_count, 0)
+
+    def test_authenticated_complete_worker_endpoint_returns_full_result_in_one_response(self):
+        async def run():
+            password = "remote-complete-endpoint-test-password"
+            self.manager._ensure_host_credentials(password)
+            self.manager._host_enabled = True
+            self.manager._accepting = True
+            self.manager._model_check = lambda: {"ok": True}
+            self.manager._extractor = lambda raw, posted, cfg, progress: {
+                "data": {"title": raw}, "warnings": [], "errors": [], "confidence": 0.99
+            }
+            app = self.manager._build_worker_app()
+            transport = httpx.ASGITransport(app=app)
+            token = self.manager._issue_token()
+            async with httpx.AsyncClient(transport=transport, base_url="http://worker.test") as client:
+                response = await asyncio.wait_for(client.post(
+                    "/jobs/complete",
+                    headers={
+                        "Authorization": f"Bearer {token}",
+                        "X-Agent-Shadi-Request-ID": "one-complete-request",
+                    },
+                    json={
+                        "raw_text": "Synthetic complete response",
+                        "posted_at": None,
+                        "workflow_config": {"fields": [{"name": "title"}]},
+                    },
+                ), timeout=15)
+            self.assertEqual(response.status_code, 200, response.text)
+            payload = response.json()
+            self.assertEqual(payload["status"], "completed")
+            self.assertEqual(payload["result"]["data"]["title"], "Synthetic complete response")
+            self.assertNotIn("events", payload)
+            self.assertNotIn("poll_after_ms", payload)
+
+        asyncio.run(run())
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
