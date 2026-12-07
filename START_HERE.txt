@@ -1,4 +1,4 @@
-AGENT SHADI 1.9.0-beta.1 — QUICK START
+AGENT SHADI 2.0.0-beta.1 — QUICK START
 
 WHAT IT DOES
 Agent Shadi is a local-first application for collecting information from browser-based messaging services and other web sources, extracting structured fields, reviewing results, and exporting datasets. Use built-in source workflows or create reusable connectors for other browser-accessible services.
@@ -19,7 +19,7 @@ Linux:   ./run.sh
 macOS:   ./run_macos.command
 Windows: run_windows.bat
 
-The launcher creates a local Python virtual environment, installs dependencies, checks for a Chromium-based browser, and starts the application. Open http://127.0.0.1:8765. Keep the terminal open while the application is running.
+The launcher creates a local Python virtual environment when needed, installs dependencies, checks for a Chromium-based browser, and starts the local service. Open http://127.0.0.1:8765. Keep the launcher window open for the service logs; it is not the review UI. Choose Review Studio to open the separate, full-viewport browser workspace. Allow pop-ups for the local Agent Shadi address.
 
 FIRST WORKFLOW
 1. Open the workflow workspace and create or select a workflow.
@@ -30,7 +30,7 @@ FIRST WORKFLOW
 6. Open the browser and manually navigate to the exact conversation or page to capture.
 7. Configure the start and end dates, then start collection.
 8. Review captured items in the inbox before running extraction.
-9. Inspect extracted fields in the Review Desk and export approved records.
+9. Open the standalone Review Studio from the Review Studio navigation item. Live Auto-extract processes the selected message automatically; inspect the full source beside its extracted fields, correct them, approve or reject, and export approved records.
 
 AI MODEL (OPTIONAL)
 Model-assisted extraction and connector suggestions require a configured OpenAI-compatible endpoint. A local endpoint can keep processing on your own machine. When using a remote endpoint, selected source content may be sent to that provider. Review its privacy policy before use. Rules-based processing is available for supported workflows.
@@ -60,4 +60,4 @@ To use a second computer's GPU:
 - On the client, open Private Workspace → Client Mode, enter the address and password, and connect. The client stores a signed access token, not the password.
 - Disconnect to return to local extraction. Changing the host password revokes all issued tokens. Disconnect only removes the saved token from that client computer.
 
-Remote Compute sends the selected message and extraction settings to the host. It does not send the client's database or browser session. The host processes jobs in memory and does not add client messages to its own workflow database. Tunnel providers are part of the transport path; this is not end-to-end encryption against the provider. See the Private Workspace section in README.md for storage, limits, and security details.
+Remote Compute sends the selected message and extraction settings to the host. It does not send the client's database or browser session. The host processes jobs in memory and does not add client messages to its own workflow database. Live Review Studio sends one authenticated Worker API request per message and waits for the complete response; it does not subscribe to Worker progress or poll job status for that extraction. Both host and client must be updated. Tunnel providers are part of the transport path; this is not end-to-end encryption against the provider. See the Private Workspace section in README.md for storage, limits, and security details.

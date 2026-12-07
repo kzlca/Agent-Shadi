@@ -163,9 +163,9 @@ class WorkflowDeletionTests(unittest.TestCase):
         self.assertIn("data-live-bar", js)
         self.assertNotIn("data-live-steps", js)
         self.assertIn(".live-progress-compact", css)
-        tui = (ROOT / "review_tui.py").read_text(encoding="utf-8")
-        self.assertIn("content_top = 4", tui)
-        self.assertIn('self._put(1, 1, "NUMBERED QUEUE"', tui)
+        studio = (ROOT / "app/static/review-studio.js").read_text(encoding="utf-8")
+        self.assertIn("FAST QUEUE", (ROOT / "app/static/review_studio.html").read_text(encoding="utf-8"))
+        self.assertIn("prefetchNextPage()", studio)
 
 
 if __name__ == "__main__":

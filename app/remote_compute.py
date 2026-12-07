@@ -613,6 +613,42 @@ class RemoteComputeManager:
             job_id = create_job(payload)
             return {"ok": True, "job_id": job_id, "status": "queued", "poll_after_ms": 700}
 
+        @worker.post("/jobs/complete")
+        def submit_job_complete(
+            payload: WorkerJobBody,
+            authorization: str | None = Header(default=None),
+            request_id: str | None = Header(default=None, alias="X-Agent-Shadi-Request-ID"),
+        ):
+            """Accept one extraction request and return only its complete result.
+
+            Unlike /jobs/stream, this endpoint intentionally emits no progress
+            frames, SSE events, or polling URLs. The client makes one Worker API
+            request per live-review message and waits for this JSON response.
+            """
+            manager._require_token(authorization)
+            job_id = create_job(payload, request_id)
+            deadline = time.monotonic() + 1200
+            with manager._job_condition:
+                while True:
+                    manager._cleanup_jobs_locked()
+                    job = manager._jobs.get(job_id)
+                    if job is None:
+                        raise HTTPException(404, "Remote extraction job expired before its result was returned.")
+                    status = str(job.get("status") or "running")
+                    if status == "completed":
+                        result = job.get("result")
+                        if not isinstance(result, dict) or "data" not in result:
+                            raise HTTPException(502, "The remote worker completed without a valid extraction result.")
+                        return {"ok": True, "job_id": job_id, "status": "completed", "result": result}
+                    if status == "failed":
+                        raise HTTPException(502, str(job.get("error") or "Remote extraction failed.")[:700])
+                    if status == "cancelled":
+                        raise HTTPException(409, "Remote extraction was cancelled.")
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        raise HTTPException(504, "Remote extraction exceeded the worker's 20-minute response limit.")
+                    manager._job_condition.wait(timeout=min(remaining, 15.0))
+
         @worker.post("/jobs/stream")
         def submit_job_stream(
             payload: WorkerJobBody,
@@ -1259,6 +1295,89 @@ class RemoteComputeManager:
                 payload = None
             if isinstance(payload, dict):
                 yield event_id, payload
+
+    def extract_complete(
+        self,
+        local_extractor: Callable[[], dict[str, Any]],
+        raw_text: str,
+        posted_at: str | None,
+        workflow_config: dict[str, Any],
+        timeout_seconds: int = 900,
+    ) -> dict[str, Any]:
+        """Run a remote extraction through one request/one complete response.
+
+        This transport is intended for high-volume live review over metered
+        tunnels. It deliberately performs no per-job health probe, SSE
+        subscription, reconnect, status GET, or polling request.
+        """
+        config = self._client_config
+        if not config.get("base_url") or not config.get("token"):
+            return local_extractor()
+
+        base_url, token = str(config["base_url"]), str(config["token"])
+        allowed = {
+            "profile", "fields", "prompt", "examples", "preprocessing",
+            "split_mode", "delimiter", "rules", "extraction_mode",
+            "include_source_date", "auto_deduplicate_exact",
+        }
+        safe_config = {key: value for key, value in workflow_config.items() if key in allowed}
+        request_id = uuid.uuid4().hex
+        headers = {
+            **self._remote_headers(token),
+            "X-Agent-Shadi-Request-ID": request_id,
+        }
+        timeout_limit = max(60, min(int(timeout_seconds) + 90, 1290))
+        timeout = httpx.Timeout(connect=20, read=timeout_limit, write=35, pool=20)
+        payload = {
+            "raw_text": raw_text,
+            "posted_at": posted_at,
+            "workflow_config": safe_config,
+        }
+        try:
+            with httpx.Client(timeout=timeout, follow_redirects=False) as client:
+                response = client.post(
+                    f"{base_url}/jobs/complete",
+                    headers=headers,
+                    json=payload,
+                )
+            if response.status_code == 401:
+                raise RemoteComputeError(
+                    "Remote compute access expired. Reconnect to the server with its password."
+                )
+            if response.status_code == 404:
+                raise RemoteComputeError(
+                    "The connected Remote Compute host does not support one-response live extraction. "
+                    "Update Agent Shadi on the host and reconnect."
+                )
+            if response.status_code >= 400:
+                try:
+                    detail = response.json().get("detail", response.text[:400])
+                except (ValueError, TypeError):
+                    detail = response.text[:400]
+                raise RemoteComputeError(
+                    f"Remote extraction failed ({response.status_code}): {str(detail)[:500]}"
+                )
+            try:
+                body = response.json()
+            except (ValueError, TypeError) as exc:
+                raise RemoteComputeError("The remote worker returned an invalid response.") from exc
+            if not isinstance(body, dict):
+                raise RemoteComputeError("The remote worker returned an invalid response.")
+            result = body.get("result")
+            if body.get("status") != "completed" or not isinstance(result, dict) or "data" not in result:
+                raise RemoteComputeError("The remote worker returned an incomplete extraction result.")
+            return result
+        except RemoteComputeError:
+            raise
+        except httpx.TimeoutException as exc:
+            raise RemoteComputeError(
+                "Remote extraction timed out while waiting for the complete result. "
+                "The host may still be processing the message; check the queue before retrying."
+            ) from exc
+        except httpx.HTTPError as exc:
+            raise RemoteComputeError(
+                f"Remote extraction connection failed before a complete result was received: {str(exc)[:400]}"
+            ) from exc
 
     def _extract_polling_legacy(
         self, client: httpx.Client, base_url: str, headers: dict[str, str], raw_text: str,

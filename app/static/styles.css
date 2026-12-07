@@ -848,7 +848,7 @@ body.shadi-light{background:#eef0fa;color:#242746}
 .model-detected-item:hover,.model-detected-item.selected{border-color:#8f72ef;background:#211d46}
 @media(max-height:760px){.shadi-sidebar{padding-top:12px;padding-bottom:8px}.shadi-brand{padding-bottom:10px}.shadi-sidebar .side-label{padding-bottom:6px}.shadi-workflow-wrap{margin-bottom:9px}.shadi-nav .nav-label{padding-top:9px}.shadi-nav .nav-item{min-height:36px;padding-top:6px;padding-bottom:6px}.shadi-side-agent{padding:7px;margin-bottom:6px}.sidebar-bottom{padding-top:5px}}
 
-/* 1.4.0 — Review Studio: guided review + terminal batch console */
+/* 1.4.0 — Review Desk: guided review + terminal batch console */
 .review-overview-strip{display:grid;grid-template-columns:repeat(4,minmax(110px,1fr)) minmax(240px,1.8fr);gap:9px;margin:0 0 12px}
 .review-kpi,.review-mode-card{border:1px solid #293253;border-radius:12px;background:linear-gradient(145deg,#131b34,#0f172b);padding:12px 14px;min-width:0}
 .review-kpi small,.review-mode-card small{display:block;color:#8794b7;font-size:9px;letter-spacing:.7px;text-transform:uppercase;font-weight:800}
@@ -943,7 +943,7 @@ body.shadi-light{background:#eef0fa;color:#242746}
 @media(max-width:900px){.review-studio-grid{grid-template-columns:1fr}.review-queue-panel{position:static;max-height:360px;min-height:250px}.review-queue-list{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-content:start}.review-detail-grid{grid-template-columns:1fr}}
 @media(max-width:620px){.review-overview-strip{grid-template-columns:repeat(2,minmax(0,1fr))}.review-mode-card{grid-column:1/-1}.review-toolbar-main{align-items:flex-start;flex-direction:column}.review-toolbar-controls{width:100%;justify-content:space-between}.review-filter-row{grid-template-columns:1fr 1fr}.review-filter-row input{grid-column:1/-1}.review-bulk-row{align-items:flex-start;flex-direction:column}.review-queue-list{grid-template-columns:1fr}.review-decision-bar #reviewApproveCurrent{margin-left:0}.review-decision-bar{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}.review-command-form{flex-wrap:wrap}.review-command-form label{width:100%}.review-command-form input{flex-basis:60%}.review-command-form .btn{flex:1}.review-shortcuts{gap:8px}}
 
-/* Review Studio: in-place guided/batch controls */
+/* Review Desk: in-place guided/batch controls */
 .review-auto-advance{display:inline-flex;align-items:center;gap:7px;padding:7px 10px;border:1px solid #37416a;border-radius:9px;background:#111a31;color:#aebbe0;font-size:10px;font-weight:650;white-space:nowrap;cursor:pointer}
 .review-auto-advance input{width:14px;height:14px;accent-color:#9b72ff}
 .review-auto-advance:has(input:checked){border-color:#6e56b5;color:#d7ccff;background:#211a3c}
@@ -951,7 +951,7 @@ body.shadi-light{background:#eef0fa;color:#242746}
 .review-queue-item:focus-visible{outline:2px solid #a78bfa;outline-offset:2px}
 @media(max-width:620px){.review-auto-advance{flex:1;justify-content:center}.review-toolbar-controls{flex-wrap:wrap}.review-toolbar-controls select{flex:1;min-width:135px}}
 
-/* Review Studio: separate pre-extracted and sequential live-AI pipelines. */
+/* Review Desk: separate pre-extracted and sequential live-AI pipelines. */
 .review-path-switch{display:flex;align-items:center;justify-content:space-between;gap:18px;margin:12px 0;padding:15px 17px!important;border:1px solid #34345f!important;background:linear-gradient(115deg,#111a32,#111329 58%,#1b1434)!important}
 .review-path-switch>div:first-child{display:flex;flex-direction:column;gap:4px;min-width:190px}
 .review-path-switch>div:first-child>b{font-size:13px;color:#eef0ff}
@@ -1002,7 +1002,7 @@ body.shadi-light{background:#eef0fa;color:#242746}
 .review-batch-run-copy h3{margin:5px 0 6px;font-size:18px}.review-batch-run-copy p{margin:0;color:var(--muted);font-size:13px;line-height:1.55;max-width:900px}.review-batch-run-controls{display:flex;flex-direction:column;align-items:flex-end;gap:7px}.review-batch-run-controls .muted{font-size:11px;max-width:270px;text-align:right}.review-batch-run-progress{grid-column:1/-1}.review-batch-run-live{margin-top:10px}.review-batch-progress-head{display:flex;align-items:center;justify-content:space-between;margin:12px 0 7px}.review-batch-run-progress .log-box{max-height:150px;overflow:auto}
 @media(max-width:760px){.review-batch-run-card{grid-template-columns:1fr}.review-batch-run-controls{align-items:stretch}.review-batch-run-controls .muted{text-align:left;max-width:none}}
 
-/* 1.7.0 — make the all-queued action unmistakable on the dashboard and Review Studio. */
+/* 1.7.0 — make the all-queued action unmistakable on the dashboard and Review Desk. */
 .dashboard-batch-run-card{margin:18px 0 26px;border-color:rgba(139,92,246,.48);background:linear-gradient(112deg,rgba(89,57,166,.22),rgba(18,25,48,.78) 58%,rgba(21,61,87,.2));box-shadow:0 12px 34px rgba(0,0,0,.18),inset 0 1px rgba(255,255,255,.035)}
 .batch-eligibility-line{display:flex;flex-wrap:wrap;align-items:center;gap:7px 14px;margin-top:12px;color:var(--muted);font-size:12px}.batch-eligibility-line>b{color:var(--text);font-size:14px}.batch-eligibility-line .held-count{color:#e7b86b}
 .review-batch-run-controls #dashboardProcessAll,.review-batch-run-controls #reviewProcessAll{min-width:230px;min-height:44px;font-weight:750}.review-batch-run-controls button:disabled{opacity:.48;cursor:not-allowed}

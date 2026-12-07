@@ -1,34 +1,42 @@
-AGENT SHADI 1.9.0-beta.1 — BETA SOURCE RELEASE CANDIDATE
+AGENT SHADI 2.0.0-beta.1 — SOURCE PATCH BUILD INFORMATION
 
-Product focus
-- Local-first data-preparation workbench for transforming unstructured source material into structured, reviewable datasets.
-- Inputs include pasted text, supported files, built-in browser collection workflows, and customer-configurable web connectors. Telegram and Rubika runs can process multiple saved targets sequentially on the selected platform, with manual operator selection and verification for every channel.
-- Workflow-specific schemas, prompts, examples, deterministic rules, provenance, normalization, quality checks, duplicate review, human approval, and CSV/XLSX/JSON export.
-- Dashboard and Workflow Builder refinements, animated Shadi mascot, larger extraction-instruction editor, and starter examples for property, job, and car workflows.
-- Live AI Review streams the visible model response and reports preprocessing, rules, guardrails, and validation events without displaying provider-private reasoning.
-- Private Workspace adds opt-in password-authenticated remote host/client modes. A separate loopback-bound extraction API is exposed through ngrok or a temporary Cloudflare Quick Tunnel; the main application is not exposed.
-- Remote job progress uses authenticated SSE with heartbeats and event-cursor reconnection. Older hosts without the stream endpoint retain a polling compatibility path.
+Recorded verification for 2.0.0-beta.1
+Environment
+- Python: 3.13.5
+- pytest: 9.0.2
+- Node.js: v22.16.0
 
-Remote Compute boundaries
-- Only a selected source message, its optional timestamp, and allowlisted extraction settings are sent to the host. Local databases, browser profiles, cookies, collector credentials, and connector sessions remain on the client.
-- Host job payloads/results remain in process memory and expire after up to 30 minutes after completion; they are not written to the host workflow database. Client results are saved in the client's own workspace.
-- Host password is stored as a salted PBKDF2-HMAC-SHA256 digest. The ngrok authtoken and signing secret are stored in the private host data file; the client bearer token is stored in the private client data file. These files are not encrypted by the application. POSIX systems receive best-effort 0700 directory and 0600 file modes; Windows access follows inherited filesystem ACLs and must be restricted to the intended user.
-- Access tokens expire after 365 days. Changing the host password revokes all issued tokens; disconnect removes only the local saved token.
-- Application-level request and body counters are approximate, reset on application restart, and are not provider billing metrics. The worker disables forwarded-header proxy interpretation and shares failed-login throttling across the local tunnel peer.
+Automated checks
+- Full regression suite: 377 passed, 8 skipped, 6 warnings, and 3 subtests passed.
+- The eight skipped tests require a real Playwright installation and system Chromium, which were unavailable in this test environment.
+- The six warnings are existing framework/library deprecation warnings; no test failures remain.
+- `python -m compileall -q app tests`: passed.
+- `node --check app/static/app.js`: passed.
+- `node --check app/static/review-studio.js`: passed.
+- The full suite includes tests for the standalone Review Studio route, the one-request complete-result Worker API, automatic Live Review extraction, remote-online UI handling, no per-message progress polling, background queue prefetch, Undo, and keyboard input safety.
 
-Recorded verification (2026-12-02)
-- Local environment: Python 3.14.7, pytest 9.2.0, Node.js 26.10.0.
-- Final Stage 4 release-candidate regression suite, including the post-review corrections, in an isolated source copy: 394 passed, 8 skipped, 5 warnings, 3 subtests (Python 3.14.7 / pytest 9.2.0).
-- Focused Remote Compute, workflow-deletion, and source-group tests: 37 passed. The post-review workflow/source-group subset also passed independently: 10 passed.
-- Final review corrections: paused extraction runs now block workflow deletion; the agent-facing collection tool describes sequential processing of all configured saved targets with manual selection and verification; the Review Desk executable mode is preserved.
-- Python compilation and frontend JavaScript syntax checks passed.
-- Stage 4 isolated application smoke test passed: startup, /health, versioned dashboard assets, frontend JavaScript and CSS, manual health-refresh wiring, workflow-deletion retention warning, Remote Compute privacy flags and traffic counters, and owner-only temporary data directory.
-- Stage 4 public-ngrok real-model test passed using Qwen3.5-9B-Q6_K on loopback: 6/6 synthetic fields populated, 35 SSE progress updates, visible model-response preview, one streaming job submission, and no status polling. Measured 1,586 request-body bytes and 12,895 response-body bytes (14,481 combined application-body bytes); these are application-level estimates, not provider billing measurements.
-- The public-ngrok test used an isolated host and client on the same computer but traversed the public HTTPS tunnel. Independent office-to-home testing from a second physical computer has not yet been completed.
-- Eight tests requiring real Playwright and system Chromium were skipped because that browser runtime was unavailable in the test environment.
-- Remote Compute remains beta; acceptance testing on the intended office/home networks is still required.
+Windows UTF-8 preservation
+- `app/automation/collector_runner.py` is byte-for-byte identical to the version in the supplied `Agent-Shadi-1.9.0-beta.2-patch.zip`.
+- SHA-256: da87c053aa9002c068f8b819ad5e02a1e56015a967a0d2c3424f687ee21997b8.
+- No modifications were made to this file in the 2.0.0-beta.1 follow-up patch.
 
-Release and privacy
-- Source-available under the PolyForm Noncommercial License 1.0.0. This is not an OSI-approved open-source license. Commercial use requires separate written permission; see COMMERCIAL-LICENSING.md.
-- Repository examples and recorded integration tests use synthetic messages. No local database, browser profile, credentials, ngrok authtoken, customer collection archive, or local model file is included.
-- The local SQLite database is not encrypted by the application. Host and client remote-compute config files are not encrypted at rest; protect the operating-system account, filesystem permissions/ACLs, and backups.
+Product and architecture changes
+- Review Studio opens in a dedicated, full-viewport browser window with queue, complete source message, and schema-driven editable fields.
+- Live Auto-extract runs automatically when the live queue is loaded or advanced; a manual retry remains available.
+- Source/field provenance, queue statistics, filters, next-page prefetch, Undo, and input-safe keyboard shortcuts are part of the standalone UI.
+- Remote Live Review submits one authenticated `POST /jobs/complete` per selected message and waits for the full result on that HTTP response. It does not make a per-message Worker health request, status GET, SSE subscription, reconnect, or progress poll.
+- The older streaming/polling methods remain available for other processing paths; the one-request contract is specific to the Live Review message path.
+- The old terminal Review Studio client, review-only launchers, and desktop-menu installer were removed. The normal OS launchers remain to start the local FastAPI service.
+- User-facing documentation and release checks now describe the standalone browser Review Studio and the one-request remote extraction contract.
+
+Not yet verified in this environment
+- Manual visual/keyboard acceptance of the new Studio on Windows and macOS.
+- A Windows collector smoke test in a real cp1252 console; the UTF-8 code from beta.2 is preserved and its regression tests pass, but this target-platform smoke test remains necessary.
+- An end-to-end home-GPU host to a physically separate office client through the intended ngrok plan, including provider-side request accounting and long-running HTTP response timeouts.
+- Browser tests requiring real Playwright plus system Chromium.
+
+Data and release safety
+- This is a source overlay patch, not a full installer and not a database migration.
+- The patch archive excludes `.venv/`, `data/`, SQLite databases, browser sessions, credentials, exports, logs, and user records.
+- No user database, workflow, source message, browser profile, model file, or runtime setting is intentionally modified by this patch.
+- No GitHub branch, commit, tag, release, README, or repository file was changed directly during this work. The documentation updates are included in the downloadable source patch for review and manual application.

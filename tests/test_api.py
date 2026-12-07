@@ -288,9 +288,9 @@ class WorkflowApiTests(unittest.TestCase):
             from app.server import _reset_model_status_cache
             _reset_model_status_cache()
 
-    def test_live_progress_streams_visible_output_and_condition_events(self):
-        wid=self.client.post("/api/workflows",json={"name":"Live trace events","template":"custom"}).json()["id"]
-        self.client.post(f"/api/workflows/{wid}/messages/paste",json={"text":"Product: Widget A","source":"Trace test"})
+    def test_live_extraction_returns_complete_result_without_client_progress_stream(self):
+        wid=self.client.post("/api/workflows",json={"name":"Live complete result","template":"custom"}).json()["id"]
+        self.client.post(f"/api/workflows/{wid}/messages/paste",json={"text":"Product: Widget A","source":"Complete result test"})
         item=self.client.get(f"/api/workflows/{wid}/review/live/queue").json()["items"][0]
         settings=get_model_settings(); before=dict(settings)
         settings.update({"enabled":True,"allow_rules_only":False,"model":"test-model","base_url":"http://127.0.0.1:1234/v1","connection_verified":True})
@@ -298,24 +298,18 @@ class WorkflowApiTests(unittest.TestCase):
         fake_result={"data":{"name":"Widget A"},"provenance":{"name":"LLM"},"warnings":[],"errors":[],"confidence":1.0,"engine":"llm","metadata":{"model":"test-model"}}
 
         def fake_extract(raw,posted_at,config,model_settings,progress_callback=None):
-            progress_callback({"phase":"preprocessing","message":"Normalized source","percent":25,
-                               "event":{"kind":"condition","title":"Normalize text","message":"Digits normalized","status":"done"}})
-            progress_callback({"phase":"streaming","message":"Receiving generated response","percent":55,
-                               "event":{"kind":"preview","title":"Visible model output","message":"Visible structured response","status":"active","preview":'{"name":"Widget A"}'}})
-            progress_callback({"phase":"validating","message":"Field validation complete","percent":95,
-                               "event":{"kind":"condition","title":"Validate · Name","message":"Value satisfies string type","status":"passed"}})
+            self.assertIsNone(progress_callback)
             return fake_result
 
         try:
             with patch("app.server._model_runtime_result",return_value={"ok":True,"status":"online","model":"test-model"}), patch("app.server.extract_one",side_effect=fake_extract):
                 response=self.client.post(f"/api/workflows/{wid}/review/live/{item['id']}/extract")
             self.assertEqual(response.status_code,200,response.text)
+            self.assertEqual(response.json()["record"]["data"],{"name":"Widget A"})
             progress=self.client.get(f"/api/workflows/{wid}/review/live/{item['id']}/progress").json()
-            titles=[event["title"] for event in progress["events"]]
-            self.assertIn("Normalize text",titles)
-            self.assertIn("Validate · Name",titles)
-            self.assertEqual(progress["output_preview"],'{"name":"Widget A"}')
             self.assertEqual(progress["status"],"completed")
+            self.assertEqual(progress["events"],[])
+            self.assertEqual(progress["output_preview"],"")
         finally:
             set_model_settings(before)
             from app.server import _reset_model_status_cache
@@ -1588,6 +1582,25 @@ class WorkflowApiTests(unittest.TestCase):
         self.assertEqual(restored["data"], original_data)
         self.assertEqual(restored["status"], record["status"])
 
+    def test_record_edit_preserves_existing_custom_fields_outside_current_schema(self):
+        import json
+
+        _, _, record = self.create_processed_job_record("Legacy custom field preservation")
+        legacy_value = {"origin": "older workflow", "notes": ["keep", "these"]}
+        with conn() as c:
+            row = c.execute("SELECT data_json FROM records WHERE id=?", (record["id"],)).fetchone()
+            existing = json.loads(row["data_json"])
+            existing["legacy_metadata"] = legacy_value
+            c.execute("UPDATE records SET data_json=? WHERE id=?", (json.dumps(existing, ensure_ascii=False), record["id"]))
+
+        changed = dict(existing)
+        changed["job_title"] = "Updated title"
+        changed["legacy_metadata"] = {"origin": "preserved", "notes": ["custom", "data"]}
+        response = self.client.put(f"/api/records/{record['id']}", json={"data": changed})
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["data"]["job_title"], "Updated title")
+        self.assertEqual(response.json()["data"]["legacy_metadata"], changed["legacy_metadata"])
+
     def test_review_settings_are_persisted_and_new_review_mode_is_explicit(self):
         wid=self.client.post("/api/workflows",json={"name":"Review settings test","template":"jobs"}).json()["id"]
         settings={"enabled":False,"mode":"batch","auto_advance":False,"confirm_bulk":True,"page_size":50,"sort":"confidence_low"}
@@ -1654,36 +1667,3 @@ class WorkflowApiTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
-
-
-class ReviewDeskLaunchApiTests(unittest.TestCase):
-    def test_one_click_launch_calls_native_terminal_launcher(self):
-        from unittest.mock import patch
-        client = TestClient(app, base_url="http://127.0.0.1:8765")
-        with patch("app.server._launch_review_terminal", return_value={"terminal":"Konsole","pid":4321,"verified":True}) as launch:
-            response = client.post("/api/review/launch", headers={"Origin":"http://127.0.0.1:8765"})
-        self.assertEqual(response.status_code, 200, response.text)
-        self.assertTrue(response.json()["ok"])
-        self.assertEqual(response.json()["terminal"], "Konsole")
-        launch.assert_called_once_with()
-
-    def test_one_click_launch_rejects_missing_origin(self):
-        client = TestClient(app, base_url="http://127.0.0.1:8765")
-        response = client.post("/api/review/launch")
-        self.assertEqual(response.status_code, 403)
-
-    def test_one_click_launch_rejects_cross_origin(self):
-        from unittest.mock import patch
-        client = TestClient(app, base_url="http://127.0.0.1:8765")
-        with patch("app.server._launch_review_terminal") as launch:
-            response = client.post("/api/review/launch", headers={"Origin":"https://evil.example"})
-        self.assertEqual(response.status_code, 403)
-        launch.assert_not_called()
-
-    def test_one_click_launch_reports_missing_terminal_without_fake_success(self):
-        from unittest.mock import patch
-        client = TestClient(app, base_url="http://127.0.0.1:8765")
-        with patch("app.server._launch_review_terminal", side_effect=RuntimeError("No supported terminal emulator was found.")):
-            response = client.post("/api/review/launch", headers={"Origin":"http://127.0.0.1:8765"})
-        self.assertEqual(response.status_code, 503)
-        self.assertIn("terminal emulator", response.json()["detail"])

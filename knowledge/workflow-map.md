@@ -20,7 +20,7 @@ Stores original collected messages, source name/reference, posted timestamp, att
 
 Transforms queued source messages into structured records using the workflow schema and configured model. Test extraction is non-persisting. Batch/live extraction behavior is controlled by review settings. Extraction failure should leave the source message available for retry.
 
-## 6. Review Studio / Review Desk
+## 6. Review Studio
 
 Human review of extracted records. Correct field values and approve/reject decisions remain human-controlled. Do not describe an inbox message as an extracted record.
 

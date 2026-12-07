@@ -277,3 +277,34 @@ class DailyCombinerTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
+
+
+class CollectorEncodingTests(unittest.TestCase):
+    def test_collector_console_streams_are_reconfigured_to_utf8(self):
+        class Stream:
+            def __init__(self):
+                self.settings = None
+
+            def reconfigure(self, **kwargs):
+                self.settings = kwargs
+
+        stdout, stderr = Stream(), Stream()
+        with patch.object(collector_runner.sys, "stdout", stdout), \
+             patch.object(collector_runner.sys, "stderr", stderr), \
+             patch.dict("os.environ", {}, clear=False):
+            collector_runner.configure_utf8_console()
+            self.assertEqual(__import__("os").environ["PYTHONIOENCODING"], "utf-8")
+
+        self.assertEqual(stdout.settings, {"encoding": "utf-8", "errors": "replace"})
+        self.assertEqual(stderr.settings, {"encoding": "utf-8", "errors": "replace"})
+
+    def test_collector_subprocess_environment_forces_utf8_without_dropping_parent_env(self):
+        import os
+
+        with patch.dict(os.environ, {"AGENT_SHADI_TEST_ENV": "preserved"}, clear=False):
+            env = __import__("app.server", fromlist=["_collector_subprocess_environment"])._collector_subprocess_environment()
+
+        self.assertEqual(env["PYTHONIOENCODING"], "utf-8")
+        self.assertEqual(env["PYTHONUTF8"], "1")
+        self.assertEqual(env["PYTHONUNBUFFERED"], "1")
+        self.assertEqual(env["AGENT_SHADI_TEST_ENV"], "preserved")

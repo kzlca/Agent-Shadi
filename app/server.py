@@ -1,5 +1,5 @@
 from __future__ import annotations
-import asyncio, copy, csv, io, json, os, re, shutil, sqlite3, subprocess, sys, threading, time, uuid, zipfile
+import asyncio, copy, csv, io, json, os, re, sqlite3, subprocess, sys, threading, time, uuid, zipfile
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
@@ -682,12 +682,18 @@ def _remote_host_extract(raw_text,posted_at,workflow_config,progress_callback):
     return extract_one(raw_text,posted_at,workflow_config,settings,progress_callback=progress_callback)
 
 
-def _extract_with_selected_compute(raw_text,posted_at,workflow_config,settings=None,progress_callback=None):
-    """Use a saved remote worker connection, or preserve the existing local path."""
+def _extract_with_selected_compute(raw_text,posted_at,workflow_config,settings=None,progress_callback=None, single_request=False):
+    """Use the selected compute path; live review can use a one-request remote response."""
     active_settings=settings if settings is not None else get_model_settings()
+    local_extractor=lambda: extract_one(raw_text,posted_at,workflow_config,active_settings,progress_callback=progress_callback)
+    if single_request:
+        return REMOTE_COMPUTE.extract_complete(
+            local_extractor, raw_text, posted_at, workflow_config,
+            timeout_seconds=int(active_settings.get("timeout",150) or 150),
+        )
     return REMOTE_COMPUTE.extract(
-        lambda: extract_one(raw_text,posted_at,workflow_config,active_settings,progress_callback=progress_callback),
-        raw_text,posted_at,workflow_config,progress_callback=progress_callback,
+        local_extractor, raw_text, posted_at, workflow_config,
+        progress_callback=progress_callback,
         timeout_seconds=int(active_settings.get("timeout",150) or 150),
     )
 
@@ -845,138 +851,25 @@ def home():
     return HTMLResponse(html.replace("__APP_VERSION__", __version__))
 
 
-def _review_terminal_launch_spec(handshake_file: str | None = None) -> tuple[list[str], dict[str, Any], str]:
-    """Build an argument-safe command that opens a terminal and waits for UI readiness."""
-    launcher = str(ROOT / "review_launcher.py")
-    python = sys.executable
-    if not Path(launcher).is_file():
-        raise RuntimeError("The Review Desk launcher is missing. Reinstall Agent Shadi 1.8.1 or newer.")
-    if not Path(ROOT / "review_tui.py").is_file():
-        raise RuntimeError("The Review Desk interface is missing. Reinstall the Agent Shadi package.")
-
-    if getattr(sys, "frozen", False):
-        args = [python, "--paniverse-mode=review"]
-    else:
-        args = [python, "-u", launcher]
-    if handshake_file:
-        args.extend(["--handshake-file", handshake_file])
-    if os.name == "nt":
-        flags = getattr(subprocess, "CREATE_NEW_CONSOLE", 0x00000010)
-        return args, {"creationflags": flags}, "Windows console"
-
-    if sys.platform == "darwin":
-        if not shutil.which("osascript"):
-            raise RuntimeError("AppleScript is unavailable, so Agent Shadi cannot open Terminal.app.")
-        import shlex
-        shell_line = "cd " + shlex.quote(str(ROOT)) + " && " + shlex.join(args) + "; rc=$?; if [ $rc -ne 0 ]; then echo; read -r -p 'Review Desk failed. Press Enter to close…'; fi; exit $rc"
-        apple_line = shell_line.replace("\\", "\\\\").replace('"', '\\"')
-        applescript = f'tell application "Terminal"\n do script "{apple_line}"\n activate\nend tell'
-        return [shutil.which("osascript") or "osascript", "-e", applescript], {"start_new_session": True}, "Terminal.app"
-
-    if not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
-        raise RuntimeError("No graphical desktop session was detected. Start Agent Shadi from your desktop session, not a headless service.")
-
-    # Keep the window visible if the TUI fails before initializing, so the user
-    # sees the actual Python/terminal error instead of a false green toast.
-    import shlex
-    command_line = shlex.join(args)
-    shell_body = f"cd {shlex.quote(str(ROOT))}; {command_line}; rc=$?; if [ $rc -ne 0 ]; then echo; echo 'Agent Shadi Review Desk could not start (exit '$rc').'; read -r -p 'Press Enter to close this window…'; fi; exit $rc"
-    bash = shutil.which("bash") or "/bin/bash"
-    candidates = [
-        ("konsole", lambda exe: [exe, "--nofork", "--workdir", str(ROOT), "-e", bash, "-lc", shell_body], "Konsole"),
-        ("gnome-terminal", lambda exe: [exe, "--wait", f"--working-directory={ROOT}", "--", bash, "-lc", shell_body], "GNOME Terminal"),
-        ("kitty", lambda exe: [exe, "--directory", str(ROOT), bash, "-lc", shell_body], "Kitty"),
-        ("alacritty", lambda exe: [exe, "--working-directory", str(ROOT), "-e", bash, "-lc", shell_body], "Alacritty"),
-        ("wezterm", lambda exe: [exe, "start", "--always-new-process", "--cwd", str(ROOT), "--", bash, "-lc", shell_body], "WezTerm"),
-        ("foot", lambda exe: [exe, "--working-directory", str(ROOT), bash, "-lc", shell_body], "Foot"),
-        ("xterm", lambda exe: [exe, "-T", "Agent Shadi Review Desk", "-e", bash, "-lc", shell_body], "XTerm"),
-    ]
-    for name, build, label in candidates:
-        executable = shutil.which(name)
-        if executable:
-            return build(executable), {"start_new_session": True}, label
-    raise RuntimeError("No supported terminal emulator was found. Install Konsole, GNOME Terminal, Kitty, Alacritty, WezTerm, Foot or XTerm.")
-
-
-def _launch_review_terminal() -> dict[str, Any]:
-    """Start a separate terminal and confirm the curses UI actually initialized."""
-    import time as _time
-    launch_dir = DATA / "review_launches"
-    launch_dir.mkdir(parents=True, exist_ok=True)
-    launch_id = uuid.uuid4().hex
-    handshake = launch_dir / f"{launch_id}.json"
-    command, extra, label = _review_terminal_launch_spec(str(handshake))
-    env = os.environ.copy()
-    env["AGENT_SHADI_REVIEW_HANDSHAKE"] = str(handshake)
-    kwargs = {"cwd": str(ROOT), "env": env, "stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL, "close_fds": True}
-    kwargs.update(extra)
-    try:
-        process = subprocess.Popen(command, **kwargs)
-    except Exception as exc:
-        raise RuntimeError(f"Could not start {label}: {exc}") from exc
-
-    deadline = _time.monotonic() + 12.0
-    last_state = None
-    try:
-        while _time.monotonic() < deadline:
-            if handshake.is_file():
-                try:
-                    last_state = json.loads(handshake.read_text(encoding="utf-8"))
-                except Exception:
-                    last_state = None
-                if last_state and last_state.get("state") == "ready":
-                    return {"terminal": label, "pid": getattr(process, "pid", None), "verified": True, "message": "Review Desk screen initialized successfully."}
-                if last_state and last_state.get("state") == "error":
-                    detail = str(last_state.get("detail") or "The Review Desk exited during startup.")
-                    raise RuntimeError(f"{label} opened, but the Review Desk failed to initialize: {detail}. The terminal window should contain the startup error.")
-            # Some terminal launchers hand off to an already-running desktop
-            # process and return 0 before the child UI is ready. A zero exit is
-            # therefore not a failure signal; the Review Desk handshake is the
-            # source of truth. A non-zero return code is an immediate failure.
-            return_code = process.poll()
-            if return_code not in (None, 0):
-                detail = str((last_state or {}).get("detail") or f"Terminal launcher exited with code {return_code}.")
-                raise RuntimeError(f"{label} failed before the Review Desk became ready. {detail}")
-            _time.sleep(0.1)
-        state_hint = (last_state or {}).get("state", "no readiness signal")
-        raise RuntimeError(f"{label} did not confirm that the Review Desk screen opened within 12 seconds ({state_hint}). Check that the terminal window appeared and that the desktop session is available. No success was reported.")
-    finally:
-        # Handshake files are transient diagnostics; the terminal itself keeps
-        # its visible error output so the user can still read a startup failure.
-        try:
-            handshake.unlink(missing_ok=True)
-        except Exception:
-            pass
+@app.get("/review-studio", response_class=HTMLResponse)
+def review_studio():
+    """Serve the dedicated full-viewport review workspace."""
+    html = (STATIC / "review_studio.html").read_text(encoding="utf-8")
+    return HTMLResponse(html.replace("__APP_VERSION__", __version__))
 
 
 @app.post("/api/review/launch")
 def launch_review_desk(request: Request):
-    """Open the dedicated Review Desk and only report success after UI readiness."""
-    host = (request.url.hostname or "").lower()
-    if host not in {"127.0.0.1", "localhost", "::1"}:
-        raise HTTPException(403, "Review Desk can only be launched from the local Agent Shadi application.")
-    client_host = getattr(request.client, "host", "") if request.client else ""
-    try:
-        import ipaddress
-        if client_host and not ipaddress.ip_address(client_host).is_loopback:
-            raise HTTPException(403, "Remote clients cannot launch a desktop application on this computer.")
-    except ValueError:
-        pass
-    origin = request.headers.get("origin")
+    """Compatibility endpoint: review now opens in the standalone browser Review Studio."""
+    origin = request.headers.get("origin", "")
     if not origin:
-        raise HTTPException(403, "The Review Desk must be launched from the Agent Shadi interface.")
-    parsed_origin = urlparse(origin)
-    origin_port = parsed_origin.port or (443 if parsed_origin.scheme == "https" else 80)
-    request_port = request.url.port or (443 if request.url.scheme == "https" else 80)
-    if parsed_origin.hostname not in {"127.0.0.1", "localhost", "::1"} or origin_port != request_port or parsed_origin.scheme not in {"http", "https"}:
-        raise HTTPException(403, "Cross-origin Review Desk launches are not allowed.")
-    try:
-        result = _launch_review_terminal()
-        return {"ok": True, "message": "Review Desk initialized in a new terminal window.", **result}
-    except RuntimeError as exc:
-        raise HTTPException(503, str(exc))
-    except Exception as exc:
-        raise HTTPException(500, f"Review Desk could not be launched: {exc}")
+        raise HTTPException(403, "Review Studio must be opened from the local Agent Shadi interface.")
+    parsed = urlparse(origin)
+    host = parsed.hostname or ""
+    if parsed.scheme not in {"http", "https"} or host not in {"127.0.0.1", "localhost", "::1"}:
+        raise HTTPException(403, "Review Studio must be opened from the local Agent Shadi interface.")
+    return {"ok": True, "mode": "browser_window", "url": "/review-studio",
+            "message": "Open the standalone Review Studio in a new browser window."}
 
 
 @app.get("/health")
@@ -1343,6 +1236,19 @@ def get_live_review_queue(wid:str,q:str="",source:str="",limit:int=100,offset:in
     """Return raw messages that can be sent to the LLM one at a time."""
     get_workflow(wid)
     limit=max(1,min(limit,500)); offset=max(0,min(offset,10_000_000))
+    # A previous process may have exited while a live request was in-flight.
+    # Only messages lacking an active in-memory extraction state are recovered;
+    # active requests remain visible and are never claimed a second time.
+    with LOCK:
+        active_live_ids={mid for (active_wid,mid),state in LIVE_EXTRACTION_STATE.items()
+                         if active_wid==wid and state.get("status")=="processing"}
+    with conn() as c:
+        stale=c.execute("SELECT id FROM messages WHERE workflow_id=? AND status='processing'",(wid,)).fetchall()
+        for stale_row in stale:
+            if stale_row["id"] not in active_live_ids:
+                recovery="A previous extraction process stopped before returning a result. This message is retryable."
+                c.execute("UPDATE messages SET status='interrupted',error=? WHERE id=? AND workflow_id=? AND status='processing'",
+                          (recovery,stale_row["id"],wid))
     where=["workflow_id=?","status IN ('queued','failed','interrupted','processing')"]
     args=[wid]
     if q.strip():
@@ -1375,8 +1281,9 @@ def extract_live_review_message(wid:str,mid:str):
     _live_progress_update(wid,mid,"checking_model","Checking the configured model connection…",5)
     settings=get_model_settings()
     if REMOTE_COMPUTE.client_connected():
-        remote_health=REMOTE_COMPUTE.client_health()
-        runtime={"ok":bool(remote_health.get("online")),"message":remote_health.get("message",""),"model":"Remote GPU"}
+        # The complete-result worker request is authoritative. Avoid an extra
+        # /session probe for every live-review message on metered tunnels.
+        runtime={"ok":True,"message":"Saved Remote Compute connection selected; the extraction request will verify availability.","model":"Remote GPU"}
     else:
         runtime=_model_runtime_result(settings,force=True)
     if not runtime.get("ok"):
@@ -1396,12 +1303,12 @@ def extract_live_review_message(wid:str,mid:str):
     logs_add(run_id,f"Live review: sending one selected message ({mid}) to {runtime.get('model') or settings.get('model') or 'remote compute'}.")
     try:
         _live_progress_update(wid,mid,"waiting_for_model","The request is ready. Waiting for the configured local model to begin responding…",20)
-        def report_extraction(update):
-            _live_progress_update(
-                wid,mid,str(update.get("phase") or "processing"),str(update.get("message") or "Working…"),
-                int(update.get("percent",35) or 35),event=update.get("event"),preview=update.get("preview"),
-            )
-        result=_extract_with_selected_compute(raw_text,posted_at,workflow["config"],settings,progress_callback=report_extraction)
+        # Live review waits for a complete result. No client-facing progress
+        # callback, SSE subscription, status GET, or worker polling is used.
+        result=_extract_with_selected_compute(
+            raw_text,posted_at,workflow["config"],settings,
+            progress_callback=None,single_request=True,
+        )
         rid=uuid.uuid4().hex[:16]
         _live_progress_update(wid,mid,"saving","Validation is complete. Persisting the reviewable result…",99)
         with conn() as c:
@@ -1644,6 +1551,13 @@ def edit_record(rid:str,payload:RecordEdit):
         config=loads(c.execute("SELECT config_json FROM workflows WHERE id=?",(row["workflow_id"],)).fetchone()[0],{})
         fields=validate_schema(config.get("fields",[])); data,errors=__import__("app.core.extraction",fromlist=["coerce_and_validate"]).coerce_and_validate(payload.data,fields)
         old=loads(row["data_json"],{})
+        # Preserve legacy/custom keys already stored on this record. Workflow
+        # schema fields are still coerced and validated above; unknown keys can
+        # only be retained when they already exist, not introduced by an edit.
+        schema_names={field["name"] for field in fields}
+        for key,value in payload.data.items():
+            if key not in schema_names and key in old:
+                data[key]=value
         changed={k:{"before":old.get(k),"after":data.get(k)} for k in set(old)|set(data) if old.get(k)!=data.get(k)}
         provenance=loads(row["provenance_json"],{})
         for k in changed: provenance[k]="Manual correction"
@@ -2951,6 +2865,15 @@ def _collector_source_in_scope(source_label:str, selected_platforms:set[str], co
     return platform in selected_platforms
 
 
+def _collector_subprocess_environment():
+    """Build a UTF-8-safe environment for the standalone collector process."""
+    env=os.environ.copy()
+    env["PYTHONUNBUFFERED"]="1"
+    env["PYTHONIOENCODING"]="utf-8"
+    env["PYTHONUTF8"]="1"
+    return env
+
+
 def collector_worker(wid,run_id,opts):
     run_dir=DATA/"collectors"/wid
     run_dir.mkdir(parents=True,exist_ok=True,mode=0o700)
@@ -2962,7 +2885,7 @@ def collector_worker(wid,run_id,opts):
         # Built-in classification remains available only as an optional preset.
         # Every collector also writes a complete sidecar, so even rejected
         # messages are retained and routed to the filtered inbox state.
-        env=os.environ.copy(); env["PYTHONUNBUFFERED"]="1"; env["STRUCTURA_COLLECT_FILTER_MODE"]="real_estate" if policy["mode"]=="real_estate" else "all"
+        env=_collector_subprocess_environment(); env["STRUCTURA_COLLECT_FILTER_MODE"]="real_estate" if policy["mode"]=="real_estate" else "all"
         # Normal users position history in the browser and continue from the
         # application. Do not expose Playwright's debugger toolbar for this flow.
         resume_file=run_dir/"continue.signal"
@@ -3061,7 +2984,7 @@ def collector_worker(wid,run_id,opts):
             if review_path == "live":
                 with LOCK:
                     COLLECT_STATE[wid].setdefault("logs",[]).append(
-                        "Auto-processing was held because this workflow uses Live AI one-by-one review. New messages remain queued for Review Studio."
+                        "Auto-processing was held because this workflow uses Live AI one-by-one review. New messages remain queued for the browser Review Studio."
                     )
                     COLLECT_STATE[wid]["auto_process_skipped_reason"]="live_review_path"
             else:
