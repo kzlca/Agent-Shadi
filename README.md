@@ -29,7 +29,7 @@
    - [How Shadi Prepares Your Data](#how-shadi-prepares-your-data)
    - [Local-Model Extraction on an AMD RX 580](#local-model-extraction-on-an-amd-rx-580)
    - [Shared GPU Computing — Remote Server and Client](#private-workspace-use-another-computers-gpu)
-   - [Standalone Review Studio](#standalone-review-studio)
+   - [Review Studio](#review-studio)
    - [Dataset Explorer and Duplicate Cleanup](#dataset-explorer-and-duplicate-cleanup)
    - [Ask Agent Shadi](#ask-agent-shadi)
    - [Structured Export](#structured-export)
