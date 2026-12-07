@@ -224,6 +224,13 @@ Review Studio supports two complementary stages of the review process:
 
 **AI does the extraction. You remain in control of the data.** Confidence scores and validation warnings help guide your attention, but approval always remains a human decision.
 
+<div align="center">
+  <img src="assets/review-studio-screenshot-1.png" alt="Agent Shadi Review Studio interface, screenshot 1" width="49%">
+  <img src="assets/review-studio-screenshot-2.png" alt="Agent Shadi Review Studio interface, screenshot 2" width="49%">
+  <br>
+  <sub>Review Studio — original messages, review queue, and structured extraction workspace.</sub>
+</div>
+
 ### Dataset explorer and duplicate cleanup
 
 Search, filter, sort, group, and choose visible columns. Inspect source items alongside records, check field coverage and validation, and use change history and undo for supported edits and soft deletions. Similar-message comparison helps identify duplicates using original source text, not only extracted columns. Similarity is a review aid; it does not blindly merge every record that looks alike.
