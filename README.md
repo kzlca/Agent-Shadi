@@ -379,16 +379,16 @@ Automated tests do not replace live acceptance testing with your own model endpo
 
 ## Documentation
 
-- [Start here](START_HERE.txt) — quick installation and first workflow.
-- [Product overview](PRODUCT_OVERVIEW.md) — product goals and engineering principles.
-- [Review Studio and Remote Live Review](docs/REVIEW_STUDIO_AND_REMOTE_TRANSPORT.md) — standalone review workflow and one-request Worker contract.
-- [2.0.0-beta.1 patch notes](PATCH_NOTES_2.0.0-beta.1.txt) — patch scope, apply instructions, and validation status.
-- [Golden Data guide](knowledge/golden-data.md) — how to curate a trusted dataset.
-- [Changelog](CHANGELOG.md) — release history.
-- [Third-party notices](THIRD_PARTY_NOTICES.md) — dependency attribution.
-- [Security policy](SECURITY.md) — reporting security issues.
-- [Commercial licensing](COMMERCIAL-LICENSING.md) — how business-use permissions are handled.
-- [Publishing notes](PUBLISHING.md) — adding the prepared source tree to this repository.
+- [Start here](START_HERE.txt) — installation, application launch, and your first workflow.
+- [Product overview](PRODUCT_OVERVIEW.md) — Agent Shadi's purpose, capabilities, and engineering principles.
+- [Review Studio and Remote Live Review](docs/REVIEW_STUDIO_AND_REMOTE_TRANSPORT.md) — review workflow, remote extraction, and Worker communication.
+- [Golden Data guide](knowledge/golden-data.md) — creating and maintaining curated, trustworthy datasets.
+- [Changelog](CHANGELOG.md) — version history, new features, improvements, and fixes.
+- [Third-party notices](THIRD_PARTY_NOTICES.md) — dependencies and license attribution.
+- [Security policy](SECURITY.md) — security guidelines and vulnerability reporting.
+- [Commercial licensing](COMMERCIAL-LICENSING.md) — licensing terms and business-use permissions.
+- [Publishing notes](PUBLISHING.md) — source release preparation, validation, and publication procedures.
+
 
 ## License and commercial use
 
