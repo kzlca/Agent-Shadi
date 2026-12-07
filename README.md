@@ -183,15 +183,46 @@ The server listens locally at `127.0.0.1:8180`. In my setup, a context window of
 
 If you use longer prompts, more examples, larger messages, or want longer conversations with the built-in helper agent **Shadi AI**, you may need a larger context window. You can adjust this setting in LM Studio, `llama.cpp`, or your preferred inference tool.
 
-### Standalone Review Studio
+### Review Studio
 
-The **Review Studio** action opens a dedicated, full-viewport browser window rather than squeezing the work into a dashboard tab. The three-pane workspace keeps a fast queue, the complete original message, and editable extracted fields visible together. The original source stays in normal page flow, avoiding an inner message scroll trap; only the queue has its own scrolling region. Choose a page size up to 500, filter by source or issue, see queue statistics, and prefetch the next queue page in the background.
+**Turn AI-extracted information into structured records you can inspect, correct, and approve with confidence.**
 
-The Studio is schema-driven and shows where each field came from (model extraction, deterministic rule, or manual correction). It supports text, numeric, boolean, array and object values, preserves the source beside the result, and handles Persian/Arabic RTL, English LTR, and mixed-direction content. Save edits, approve, reject, move between messages, or undo the last review action. Keyboard controls include J/K or arrow keys to navigate, A to approve, R to reject, S to save, E to edit, U to undo, and X to retry a failed extraction. Shortcuts are suppressed while typing in an input, textarea, select, content-editable control, or IME composition.
+Review Studio is Agent Shadi's workspace for human review and quality control. It brings the original message and its extracted information together, allowing you to understand what the AI found, verify it against the source, make corrections, and decide which records are ready to be approved.
 
-For **Live Auto-extract**, the selected raw message is extracted automatically when the Studio loads or advances to the next eligible message. Manual retry remains available after an extraction error. The separate **Review extracted records** pipeline is for results that were already processed. The in-dashboard review view remains as a fallback, but the normal Review Studio action opens the standalone Studio in a separate window; allow pop-ups for the local Agent Shadi address.
+Whether you are reviewing a handful of messages or working through hundreds of incoming records, Review Studio provides a focused workspace designed to make the process clear, efficient, and manageable.
 
-Approval remains a human decision. A confidence score or warning is a signal to inspect—not proof that a record is correct or incorrect. The terminal-based review application and its review-only launchers have been retired; the normal review workflow is the standalone browser Studio.
+#### Review every record in context
+
+Each review brings together the original message and its extracted fields. You can examine the information as it appeared in the source, compare it with the extracted result, and identify missing, inaccurate, or questionable values without losing the original context.
+
+Shadi also shows the origin of extracted values, helping you distinguish between AI-generated information, deterministic processing rules, and your own corrections.
+
+#### Correct information before it enters your dataset
+
+Extraction is not the final decision. Review Studio gives you control over the resulting record:
+
+- Edit extracted values directly, including text, numbers, Boolean values, arrays, and structured objects.
+- Save corrections while preserving the original source message.
+- Approve records that are ready for use or reject records that should not be included.
+- Undo your last review action when you need to reverse a decision.
+- See confidence indicators and validation warnings to help identify records that deserve closer attention.
+
+#### Designed for continuous, high-volume review
+
+Review Studio is built around a dedicated workspace that keeps the review queue, original message, and editable record accessible together.
+
+You can move quickly through large queues using source and issue filters, queue statistics, page sizes of up to 500 messages, background prefetching, and keyboard shortcuts. Navigation, editing, saving, approval, rejection, and retry are available without repeatedly switching between screens.
+
+The workspace also accommodates Persian and Arabic right-to-left text, English left-to-right text, and messages that combine both.
+
+#### Work with AI extraction or review existing results
+
+Review Studio supports two complementary stages of the review process:
+
+- **Live Auto-extract:** Shadi automatically extracts the selected message when the Studio loads and as you advance through eligible messages. You inspect the result, correct it when necessary, and decide whether to approve or reject it. Failed extractions can be retried manually.
+- **Review extracted records:** Work through records that have already been processed, focusing on checking, correcting, and approving existing extraction results.
+
+**AI does the extraction. You remain in control of the data.** Confidence scores and validation warnings help guide your attention, but approval always remains a human decision.
 
 ### Dataset explorer and duplicate cleanup
 
