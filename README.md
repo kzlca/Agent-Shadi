@@ -133,9 +133,27 @@ For sale listings, Shadi can use a different set of fields:
     alt="Example of extracted real estate sale listings in Excel"
   />
 </p>
+<div align="center">
+  <img
+    src="assets/workflow-builder-screen-1.png"
+    alt="Agent Shadi Workflow Builder — screenshot 1"
+    width="30%"
+  >
+  <br>
+</div>
 
 Shadi uses a separate set of rules for each type of project. You can start with an existing template or create your own by choosing the fields you need, explaining what to look for, and setting rules for checking the results.
 This way, Shadi knows what information to find, how to organize it, and what to do when something is missing or incorrect.
+
+<div align="center">
+  <img
+    src="assets/workflow-builder-screen-2.png"
+    alt="Agent Shadi Workflow Builder — screenshot 2"
+    width="100%"
+  >
+  <br>
+  <sub>Workflow Builder — configure project fields, extraction instructions, and validation rules.</sub>
+</div>
 
 ### How Shadi prepares your data
 
