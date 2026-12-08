@@ -225,8 +225,9 @@ Review Studio supports two complementary stages of the review process:
 **AI does the extraction. You remain in control of the data.** Confidence scores and validation warnings help guide your attention, but approval always remains a human decision.
 
 <div align="center">
-  <img src="assets/review-studio-screenshot-1.png" alt="Agent Shadi Review Studio interface, screenshot 1" width="49%">
-  <img src="assets/review-studio-screenshot-2.png" alt="Agent Shadi Review Studio interface, screenshot 2" width="49%">
+  <img src="assets/review-studio-screenshot-1.png" alt="Agent Shadi Review Studio interface, screenshot 1" width="100%">
+  <br>
+  <img src="assets/review-studio-screenshot-2.png" alt="Agent Shadi Review Studio interface, screenshot 2" width="100%">
   <br>
   <sub>Review Studio — original messages, review queue, and structured extraction workspace.</sub>
 </div>
