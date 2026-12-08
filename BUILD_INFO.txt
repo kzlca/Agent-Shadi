@@ -40,3 +40,16 @@ Data and release safety
 - The patch archive excludes `.venv/`, `data/`, SQLite databases, browser sessions, credentials, exports, logs, and user records.
 - No user database, workflow, source message, browser profile, model file, or runtime setting is intentionally modified by this patch.
 - No GitHub branch, commit, tag, release, README, or repository file was changed directly during this work. The documentation updates are included in the downloadable source patch for review and manual application.
+
+
+Cross-platform bootstrap repair follow-up
+- Restored complete first-run setup for Windows, Linux, and macOS after the current launchers were changed to dependency-only checks while referring to setup scripts that were not packaged.
+- Added scripts/bootstrap.py as the single shared environment creator/repairer. It requires Python 3.10+, creates .venv, installs requirements.txt on first run or when its hash changes, and detects missing runtime imports so it can repair incomplete environments.
+- Added setup.sh and setup_windows.bat. Updated run.sh and run_windows.bat to call the setup wrappers before launching; run_macos.command continues to delegate to run.sh.
+- Preserved executable permissions for run.sh, setup.sh, and run_macos.command in the source archive.
+- Added launcher regression tests and .github/workflows/platform-bootstrap.yml to exercise setup on ubuntu-latest, macos-latest, and windows-latest.
+- Local checks: launcher regression tests passed (10 tests); Python compileall passed; Bash syntax checks passed.
+- Full application test suite: 387 passed, 8 skipped, 6 warnings, and 3 subtests passed. The eight skipped tests require a real Playwright browser runtime/system Chromium.
+- Fresh dependency installation was attempted, but could not complete because outbound package-index DNS/network access was unavailable in this container. The setup helper correctly reported the pip failure; successful installation still needs verification on an internet-connected Windows, Linux, and macOS runner.
+- The new three-platform GitHub Actions job is included but has not yet run on GitHub.
+- No GitHub commit, branch, pull request, or release was created from this working environment. The included source and patch are ready for repository review/application.

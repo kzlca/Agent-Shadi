@@ -19,7 +19,11 @@ Linux:   ./run.sh
 macOS:   ./run_macos.command
 Windows: run_windows.bat
 
-The launcher creates a local Python virtual environment when needed, installs dependencies, checks for a Chromium-based browser, and starts the local service. Open http://127.0.0.1:8765. Keep the launcher window open for the service logs; it is not the review UI. Choose Review Studio to open the separate, full-viewport browser workspace. Allow pop-ups for the local Agent Shadi address.
+All three launchers run the shared setup check before starting the service. On first launch, the setup creates a local .venv and installs requirements.txt. On later launches it checks the requirements fingerprint and repairs missing or changed dependencies without reinstalling everything unnecessarily.
+- Linux/macOS: ./setup.sh can be run separately to prepare or repair the environment.
+- Windows: setup_windows.bat can be run separately to prepare or repair the environment.
+
+The launcher then checks for a Chromium-based browser and starts the local service. Open http://127.0.0.1:8765. Keep the launcher window open for the service logs; it is not the review UI. Choose Review Studio to open the separate, full-viewport browser workspace. Allow pop-ups for the local Agent Shadi address.
 
 FIRST WORKFLOW
 1. Open the workflow workspace and create or select a workflow.

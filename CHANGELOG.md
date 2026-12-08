@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased — Cross-platform launcher and first-run setup repair
+- Restore automatic environment creation and dependency installation for new installations on Windows, Linux, and macOS.
+- Add one shared Python bootstrap routine used by the Linux/macOS and Windows setup wrappers.
+- Make every launcher check and repair `.venv` before starting the service; reinstall requirements only when the environment is incomplete or `requirements.txt` has changed.
+- Restore the missing `setup.sh` and `setup_windows.bat` files and update the quick-start and README installation instructions.
+- Add a three-operating-system CI smoke test for setup and launcher regressions.
+
+
 ## 2.0.0-beta.1 — Standalone Review Studio and Single-Request Remote Extraction
 
 ### Standalone Review Studio

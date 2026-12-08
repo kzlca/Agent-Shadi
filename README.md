@@ -257,9 +257,11 @@ Agent Shadi runs as a **local web application**. Launch scripts create a Python 
 ### Linux
 
 ```bash
-chmod +x run.sh
+chmod +x run.sh setup.sh
 ./run.sh
 ```
+
+`run.sh` calls `setup.sh` automatically. You can also run `./setup.sh` by itself to create or repair the local `.venv` without starting the server.
 
 On Manjaro/Arch, Chromium can be installed with:
 
@@ -269,7 +271,7 @@ sudo pacman -S --needed chromium
 
 ### Windows
 
-Double-click **run_windows.bat**. It creates the virtual environment, installs dependencies, checks for a browser, and starts the local service.
+Double-click **run_windows.bat**. It calls `setup_windows.bat` automatically, creates or repairs `.venv`, installs dependencies when needed, checks for a browser, and starts the local service. You can also double-click `setup_windows.bat` by itself to prepare the environment without starting Agent Shadi.
 
 ### macOS
 
@@ -277,6 +279,8 @@ Double-click **run_windows.bat**. It creates the virtual environment, installs d
 chmod +x run_macos.command
 ./run_macos.command
 ```
+
+The macOS launcher delegates to `run.sh`, which uses the same `setup.sh` and shared bootstrap routine as Linux.
 
 ### Open the application
 
@@ -359,9 +363,12 @@ Agent-Shadi/
 ├── docs/             # Architecture notes
 ├── examples/         # Fictional, synthetic input examples
 ├── tests/            # Automated regression tests
-├── run.sh            # Linux service launcher
-├── run_windows.bat   # Windows service launcher
-└── run_macos.command # macOS service launcher
+├── run.sh            # Linux service launcher; invokes setup.sh
+├── setup.sh          # Linux/macOS setup and repair wrapper
+├── run_windows.bat   # Windows service launcher; invokes setup_windows.bat
+├── setup_windows.bat # Windows setup and repair wrapper
+├── run_macos.command # macOS service launcher
+└── scripts/bootstrap.py # Shared cross-platform .venv/dependency setup
 ```
 
 ## Development and tests
