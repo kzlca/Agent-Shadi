@@ -137,7 +137,7 @@ For sale listings, Shadi can use a different set of fields:
   <img
     src="assets/workflow-builder-screen-1.png"
     alt="Agent Shadi Workflow Builder — screenshot 1"
-    width="30%"
+    width="50%"
   >
   <br>
 </div>
