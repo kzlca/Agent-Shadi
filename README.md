@@ -1,6 +1,6 @@
 # Agent Shadi
 
-### From messy information to clean, research-ready datasets.
+### From messy messages/information to clean, research-ready datasets.
 
 **A local AI-powered data-preparation workbench that transforms unstructured source material into structured records, validated tables, and ready-to-use Golden Data. Export results in multiple formats, such as XLSX, for search engines, other applications, and further research.**
 
